@@ -247,6 +247,7 @@ body.pm-design #pmHeaderQuality .pm-quality-four strong{order:0;margin:0;text-al
 body.pm-design #pmHeaderQuality .pm-quality-four b{order:1;margin:0}
 
 .bulk-upload input[type="file"]{display:block;max-width:100%;margin:8px 0 12px}.bulk-upload input[type="month"]{max-width:240px;margin-bottom:18px}.bulk-upload table td:first-child{overflow-wrap:anywhere;max-width:320px}.bulk-upload table select{min-width:135px}.bulk-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}.bulk-upload tr[data-state="error"] td:nth-child(3){font-weight:600}
+#bulkRows td:first-child,#bulkRows td:nth-child(3){white-space:normal;overflow-wrap:anywhere}#bulkRows td:first-child{min-width:10rem}#bulkRows td:nth-child(3){min-width:13rem}
 </style>
 <style>
 .settings-wrap{position:relative;display:inline-flex;align-items:center}
@@ -1352,7 +1353,7 @@ body.employee-mode :is(#qualityOverviewCards,#qualityFlowCards) .quality-goal{gr
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-app.js';
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,sendPasswordResetEmail,signOut,EmailAuthProvider,reauthenticateWithCredential,updatePassword} from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js';
 import {getFirestore,doc,getDoc,getDocs,getDocsFromServer,collection,query,where,writeBatch,serverTimestamp,runTransaction,onSnapshot,orderBy,limit,documentId} from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js';
-import {indexPeople,analyzeQuality,restoreArchivedQuality,qualityPeriods,selectQualityPeriod,summary,bucketQuality} from './calidad.mjs?v=archivo-1';
+import {indexPeople,analyzeQuality,restoreArchivedQuality,qualityPeriods,selectQualityPeriod,summary,bucketQuality} from './calidad.mjs?v=carga-conjunta-2';
 import {analysisPeriod,inPeriod,operationalFlow,operationalFlows,defaultProductivityGoals,productivityTotals,normalizeQualityFlow,publishedProductivity} from './gestion-desarrollo.mjs?v=productividad-personal';
 import {setupFilters} from './filtros-desarrollo.mjs?v=resumen';
 import {renderOperationalCards,renderComparison,renderCreationChart,renderHoldsRanking} from './visuales-desarrollo.mjs?v=graficos-unificados';
@@ -1365,7 +1366,7 @@ import {pmFlowLabels,pmOperationalFlow,initiativeFlow,pmTaskDistribution} from '
 const sparkAuditCall=createSparkAudits({db,doc,getDocs,collection,query,where,documentId,runTransaction,serverTimestamp,
  currentUid:()=>auth.currentUser?.uid,currentMeli:()=>profileData?.idMeli,currentRole:()=>profileData?.rol});
 import {resetImportedData} from './reset-bases.mjs?v=2';
-import {setupBulkUpload} from './carga-conjunta.mjs?v=1';
+import {setupBulkUpload} from './carga-conjunta.mjs?v=2';
 const bulkHandlers=new Map();let bulkSaving=false,bulkUpload;
 function bindBulkHandler(id,event,handler){bulkHandlers.set(id,handler);$(id).addEventListener(event,handler);}
 const auditFeatures = setupAudits({
@@ -3049,7 +3050,7 @@ async function qualityRoster(){
  }
  for(const item of accounts.docs){
   const row=item.data();if(row.rol!=='catalogador')continue;
-  add(String(row.idMeli??'').trim(),row.nombre||row.nombreCompleto||row.name,validTeam(row.equipo),[row.usuario,row.username,row.email?.split('@')[0],row.correo?.split('@')[0]]);
+  add(String(row.idMeli??'').trim(),row.nombre||row.Nombre||row.nombreCompleto||row.name,validTeam(row.equipo),[row.usuario,row.username,row.email?.split('@')[0],row.correo?.split('@')[0]]);
  }
  return indexPeople([...people.values()]);
 }
@@ -3523,7 +3524,7 @@ bulkUpload=setupBulkUpload({$,allowed:()=>canImportBases()&&!resetBasesBusy,
   if(!plan||$(statusId).classList.contains('bad'))throw Error($(statusId).textContent||$('fileStatus').textContent||'No se pudo validar el archivo. Revisá sus columnas y fechas.');
   if(type==='calidad'){
    if(!plan.analysis.entries.length)throw Error(plan.analysis.rejected[0]?.reason||'No hay resultados válidos de Calidad.');
-   return {uid,plan,summary:plan.analysis.entries.length+' resultados de Calidad'+(plan.analysis.rejected.length?' · '+plan.analysis.rejected.length+' filas rechazadas (no se cargan): '+plan.analysis.rejected[0].reason:''),fingerprints:plan.analysis.entries.map(row=>['calidad:'+row.key,JSON.stringify(row.record)])};
+   return {uid,plan,summary:plan.analysis.entries.length+' resultados de Calidad'+(plan.analysis.rejected.length?' · '+plan.analysis.rejected.length+' filas rechazadas (no se cargan)':''),issues:plan.analysis.rejected.map(issue=>issue.sheet+' · fila '+issue.row+' · '+issue.reason),fingerprints:plan.analysis.entries.map(row=>['calidad:'+row.key,JSON.stringify(row.record)])};
   }
   return {uid,plan,summary:plan.stats.newCount+' nuevos · '+plan.stats.updatedCount+' actualizados · '+(plan.stats.unchangedCount||0)+' sin cambios',fingerprints:plan.changes.map(({recordId,record})=>[record.id+':'+recordId,JSON.stringify(record)])};
  },

@@ -18,6 +18,21 @@ export function detectUploadBase(sheets){
   return candidates.size===1?[...candidates][0]:'';
 }
 
+export function unsupportedUploadReason(sheets){
+  for(const {rows} of sheets){
+    for(const row of rows.slice(0,15)){
+      const headers=row.map(normalize),has=(...values)=>values.every(value=>headers.includes(value));
+      if(has('fecha auditoria','colab','id cdm','pdp id','accion','casuistica','skill racional','ipc')&&!has('resultado')&&!has('accion correcta')){
+        return 'Exportación de Auditorías MeLi. Falta la columna Resultado o Acción correcta para distinguir las tareas con y sin error.';
+      }
+      if(has('group id','suggestion id','domain code','user id','error activacion')&&!has('accion correcta')){
+        return 'Exportación de Back Catalog. Este archivo no contiene las hojas Base diaria y Base creaciones ni el resultado de una auditoría.';
+      }
+    }
+  }
+  return '';
+}
+
 export function findUploadConflicts(entries){
   const seen=new Map(),conflicts=new Set();
   for(const entry of entries){
@@ -42,7 +57,15 @@ export function setupBulkUpload({$,readSheets,analyze,save,publish,allowed,lock}
       select.append(new Option('Elegí una base',''),...Object.entries(baseLabels).map(([key,label])=>new Option(label,key)));
       select.value=entry.type;select.disabled=busy||entry.state==='saved';
       select.onchange=()=>{entry.type=select.value;entry.plan=null;entry.state='pending';entry.message='Pendiente de revisión';render();};type.append(select);
-      const detail=node('td',entry.message),actions=node('td'),remove=node('button','Quitar');remove.type='button';remove.className='tab';remove.disabled=busy||entry.state==='saved';
+      const detail=node('td',entry.message);
+      if(entry.plan?.issues?.length){
+        const details=node('details'),list=node('ul');
+        details.append(node('summary','Ver filas rechazadas'));
+        for(const issue of entry.plan.issues)list.append(node('li',issue));
+        details.append(list);
+        detail.append(details);
+      }
+      const actions=node('td'),remove=node('button','Quitar');remove.type='button';remove.className='tab';remove.disabled=busy||entry.state==='saved';
       remove.setAttribute('aria-label','Quitar '+entry.file.name);remove.onclick=()=>{entries=entries.filter(item=>item!==entry);render();};actions.append(remove);
       row.dataset.state=entry.state;row.append(file,type,detail,actions);body.append(row);
     }
@@ -60,9 +83,9 @@ export function setupBulkUpload({$,readSheets,analyze,save,publish,allowed,lock}
         const bytes=await file.arrayBuffer(),digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),byte=>byte.toString(16).padStart(2,'0')).join('');
         if(current!==revision)return;
         if(entries.some(entry=>entry.digest===digest))continue;
-        let type='',message='Pendiente de revisión';
-        try{type=detectUploadBase(await readSheets(file));if(!type)message='No reconocido: elegí el tipo de base';}catch(error){message=error.message;}
-        entries.push({file,digest,type,message,state:'pending',plan:null});render();
+        let type='',unsupported='',message='Pendiente de revisión';
+        try{const sheets=await readSheets(file);type=detectUploadBase(sheets);unsupported=type?'':unsupportedUploadReason(sheets);if(!type)message=unsupported||'No reconocido: elegí el tipo de base';}catch(error){message=error.message;}
+        entries.push({file,digest,type,unsupported,message,state:'pending',plan:null});render();
       }
       status.textContent='Revisá los tipos detectados y pulsá «Revisar archivos».';
     }catch(error){status.textContent=error.message;}
@@ -75,7 +98,7 @@ export function setupBulkUpload({$,readSheets,analyze,save,publish,allowed,lock}
       for(const entry of entries){
         if(entry.state==='saved')continue;
         entry.plan=null;entry.message='Revisando…';render();status.textContent='Revisando '+entry.file.name;
-        try{if(!entry.type)throw Error('Elegí el tipo de base.');entry.plan=await analyze(entry.file,entry.type,month.value);if(current!==revision)return;entry.state='ready';entry.message=entry.plan.summary;}
+        try{if(entry.unsupported)throw Error(entry.unsupported);if(!entry.type)throw Error('Elegí el tipo de base.');if(entry.type==='productividad'&&!/\.(xlsm|xlsx)$/i.test(entry.file.name))throw Error('Para Productividad, seleccioná Evolución Productividad (.xlsm o .xlsx), con las hojas Base diaria y Base creaciones.');entry.plan=await analyze(entry.file,entry.type,month.value);if(current!==revision)return;entry.state='ready';entry.message=entry.plan.summary;}
         catch(error){if(current!==revision)return;entry.state='error';entry.message=error.message;}
         render();
       }

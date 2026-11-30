@@ -117,7 +117,7 @@ export function analyzeQuality(sheets, resolvePerson, fallbackMonth) {
       const errors = clean(at('errors')) ? number(at('errors')) : null;
       const date = dayKey(at('day')), week = weekStart(at('week'));
       const month = monthKey(at('month') || fallbackMonth);
-      if (!person) { reject('Catalogador sin coincidencia única en Firebase.'); continue; }
+      if (!person) { reject('Catalogador sin coincidencia única en Firebase: '+(clean(at('person'))||'sin identificador')+'.'); continue; }
       if (!flow || !source) { reject('Falta el flujo o el origen de la auditoría.'); continue; }
       if (!Number.isSafeInteger(audited) || audited <= 0 || effectiveness === null ||
           (errors !== null && (!Number.isSafeInteger(errors) || errors < 0))) {
