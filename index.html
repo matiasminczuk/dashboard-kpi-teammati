@@ -1364,7 +1364,7 @@ import {pmFlowLabels,pmOperationalFlow,initiativeFlow,pmTaskDistribution} from '
 
 const sparkAuditCall=createSparkAudits({db,doc,getDocs,collection,query,where,documentId,runTransaction,serverTimestamp,
  currentUid:()=>auth.currentUser?.uid,currentMeli:()=>profileData?.idMeli,currentRole:()=>profileData?.rol});
-import {resetImportedData} from './reset-bases.mjs';
+import {resetImportedData} from './reset-bases.mjs?v=2';
 import {setupBulkUpload} from './carga-conjunta.mjs?v=1';
 const bulkHandlers=new Map();let bulkSaving=false,bulkUpload;
 function bindBulkHandler(id,event,handler){bulkHandlers.set(id,handler);$(id).addEventListener(event,handler);}
@@ -3464,7 +3464,17 @@ $('resetBases').addEventListener('click',async()=>{
  panels.forEach(panel=>panel.inert=true);
  status.className='status';status.textContent='Revisando las bases guardadas…';
  try{
-  const list=async ref=>(await getDocsFromServer(ref)).docs.map(item=>item.ref);
+  let lastScanMessage=0;
+  const list=async ref=>{
+   let timer;
+   try{
+    const result=await Promise.race([
+     getDocsFromServer(ref),
+     new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Firestore no respondió a tiempo. Revisá la conexión y volvé a intentar.')),30000);})
+    ]);
+    return result.docs.map(item=>item.ref);
+   }finally{clearTimeout(timer);}
+  };
   const count=await resetImportedData({
    root:name=>list(collection(db,name)),
    children:(parent,name)=>list(collection(parent,name)),
@@ -3473,6 +3483,13 @@ $('resetBases').addEventListener('click',async()=>{
     const batch=writeBatch(db);
     refs.forEach(ref=>batch.delete(ref));
     await batch.commit();
+   },
+   scanProgress(stage,completed,total){
+    const now=Date.now();
+    if(completed!==0&&completed!==total&&now-lastScanMessage<250)return;
+    lastScanMessage=now;
+    const label=stage==='verify'?'Verificando el reinicio':'Revisando las bases guardadas';
+    status.textContent=label+' ('+completed+' de '+total+' consultas)…';
    },
    progress(deleted,total){status.textContent='Eliminando registros ('+deleted+' de '+total+')…';}
   });
