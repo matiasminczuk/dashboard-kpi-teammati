@@ -1352,7 +1352,7 @@ body.employee-mode :is(#qualityOverviewCards,#qualityFlowCards) .quality-goal{gr
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-app.js';
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,sendPasswordResetEmail,signOut,EmailAuthProvider,reauthenticateWithCredential,updatePassword} from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js';
-import {getFirestore,doc,getDoc,getDocs,getDocsFromServer,collection,query,where,writeBatch,serverTimestamp,runTransaction,onSnapshot,orderBy,limit,documentId} from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js';
+import {getFirestore,Bytes,doc,getDoc,getDocs,getDocsFromServer,collection,query,where,writeBatch,serverTimestamp,runTransaction,onSnapshot,orderBy,limit,documentId} from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js';
 import {indexPeople,analyzeQuality,restoreArchivedQuality,qualityPeriods,selectQualityPeriod,summary,bucketQuality} from './calidad.mjs?v=carga-conjunta-2';
 import {analysisPeriod,inPeriod,operationalFlow,operationalFlows,defaultProductivityGoals,productivityTotals,normalizeQualityFlow,publishedProductivity} from './gestion-desarrollo.mjs?v=productividad-personal';
 import {setupFilters} from './filtros-desarrollo.mjs?v=resumen';
@@ -1366,7 +1366,7 @@ import {pmFlowLabels,pmOperationalFlow,initiativeFlow,pmTaskDistribution} from '
 const sparkAuditCall=createSparkAudits({db,doc,getDocs,collection,query,where,documentId,runTransaction,serverTimestamp,
  currentUid:()=>auth.currentUser?.uid,currentMeli:()=>profileData?.idMeli,currentRole:()=>profileData?.rol});
 import {resetImportedData} from './reset-bases.mjs?v=2';
-import {setupBulkUpload} from './carga-conjunta.mjs?v=3';
+import {setupBulkUpload} from './carga-conjunta.mjs?v=4';
 const bulkHandlers=new Map();let bulkSaving=false,bulkUpload;
 function bindBulkHandler(id,event,handler){bulkHandlers.set(id,handler);$(id).addEventListener(event,handler);}
 const auditFeatures = setupAudits({
@@ -3508,9 +3508,16 @@ $('resetBases').addEventListener('click',async()=>{
 bulkUpload=setupBulkUpload({$,allowed:()=>canImportBases()&&!resetBasesBusy,
  lock(value){bulkUploadBusy=value;$('resetBases').disabled=value||resetBasesBusy;for(const panel of document.querySelectorAll('[data-upload-panel]:not([data-upload-panel="lote"])'))panel.inert=value;},
  async readSheets(file){await loadXlsx();const wb=window.XLSX.read(await file.arrayBuffer(),{type:'array',raw:true,cellDates:true,codepage:65001});return wb.SheetNames.map(name=>({name,rows:window.XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,defval:'',raw:true}).slice(0,15)}));},
- async analyze(file,type,month){
+ async analyze(file,type,month,digest){
   const uid=auth.currentUser?.uid;if(!uid||!canImportBases())throw Error('Iniciá sesión con permiso para cargar bases.');
   const spec={productividad:['excelFile','importStatus'],holds:['holdsFile','holdsFileStatus'],finalizadas:['gestionFile','gestionFileStatus'],calidad:['calidadFile','calidadFileStatus']};
+  if(type==='origen_bc'||type==='origen_meli'){
+   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw Error('Elegí el mes de referencia para archivar el CSV.');
+   if(!file.size||file.size>8*1024*1024)throw Error('El CSV de origen debe pesar entre 1 byte y 8 MiB.');
+   return {uid,month,digest,summary:type==='origen_bc'
+    ?'Se archiva el CSV original. Creaciones y correcciones quedan pendientes de la fecha de publicación.'
+    :'Se archiva el CSV original. La efectividad se publica desde el Excel de Calidad.'};
+  }
   if(type==='auditorias'){
    const prepared=await auditFeatures.prepareBatch(file,month);
    if(auth.currentUser?.uid!==uid)throw Error('La sesión cambió. Volvé a revisar los archivos.');
@@ -3530,6 +3537,22 @@ bulkUpload=setupBulkUpload({$,allowed:()=>canImportBases()&&!resetBasesBusy,
  },
  async save(file,type,prepared){
   if(auth.currentUser?.uid!==prepared.uid)throw Error('La sesión cambió. Volvé a iniciar sesión y revisar.');
+  if(type==='origen_bc'||type==='origen_meli'){
+   const bytes=new Uint8Array(await file.arrayBuffer());
+   if(auth.currentUser?.uid!==prepared.uid)throw Error('La sesión cambió. Volvé a iniciar sesión y revisar.');
+   const manifest=doc(db,'bases_calidad',type+'_'+prepared.month+'_'+prepared.digest);
+   const existing=await getDoc(manifest);
+   if(existing.exists())return;
+   if(auth.currentUser?.uid!==prepared.uid)throw Error('La sesión cambió. Volvé a iniciar sesión y revisar.');
+   const batch=writeBatch(db),blockSize=600*1024,blocks=Math.ceil(bytes.length/blockSize);
+   for(let i=0;i<blocks;i++){
+    batch.set(doc(collection(manifest,'hojas'),String(i)),{indice:i,contenido:Bytes.fromUint8Array(bytes.subarray(i*blockSize,(i+1)*blockSize))});
+   }
+   batch.set(manifest,{archivo:file.name,estado:'archivado',tipo:type,mesReferencia:prepared.month,
+    sha256:prepared.digest,tamano:bytes.length,bloques:blocks,usuario:prepared.uid,fecha:serverTimestamp()});
+   await batch.commit();
+   return;
+  }
   if(type==='auditorias'){await auditFeatures.saveBatch(prepared.request);return;}
   const spec={productividad:['confirmImport','importStatus'],holds:['confirmHoldsImport','holdsImportStatus'],finalizadas:['confirmGestionImport','gestionImportStatus'],calidad:['confirmCalidadImport','calidadImportStatus']};
   if(type!=='calidad'&&!prepared.plan.changes.length)return;

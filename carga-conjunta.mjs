@@ -1,5 +1,5 @@
 const normalize=value=>String(value??'').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().trim().replace(/[_\s]+/g,' ');
-export const baseLabels={productividad:'Productividad',holds:'Holds',finalizadas:'Finalizadas',calidad:'Calidad',auditorias:'Auditorías'};
+export const baseLabels={productividad:'Productividad',holds:'Holds',finalizadas:'Finalizadas',calidad:'Calidad',auditorias:'Auditorías',origen_bc:'Origen · Back Catalog',origen_meli:'Origen · Auditorías MeLi'};
 
 export function detectUploadBase(sheets){
   const names=sheets.map(sheet=>normalize(sheet.name));
@@ -8,7 +8,9 @@ export function detectUploadBase(sheets){
   for(const sheet of sheets){
     for(const row of sheet.rows.slice(0,15)){
       const headers=row.map(normalize),has=(...values)=>values.every(value=>headers.includes(value));
-      if(has('colaborador','fecha fin','fecha inicio','iniciativa','asignacion','finalizacion'))candidates.add('finalizadas');
+      if(has('fecha auditoria','colab','id cdm','pdp id','accion','casuistica','skill racional','ipc')&&!has('resultado')&&!has('accion correcta'))candidates.add('origen_meli');
+      else if(has('group id','suggestion id','domain code','user id','error activacion')&&!has('accion correcta'))candidates.add('origen_bc');
+      else if(has('colaborador','fecha fin','fecha inicio','iniciativa','asignacion','finalizacion'))candidates.add('finalizadas');
       else if(has('id cdm','colaborador')&&(has('ultimo hold')||has('ultima hold')))candidates.add('holds');
       else if(has('accion correcta','colaborador')&&(has('suggestion id')||has('correction id')||has('id cdm')))candidates.add('auditorias');
       else if((has('id auditoria')||has('id de auditoria'))&&(has('resultado')||has('accion correcta')))candidates.add('auditorias');
@@ -16,21 +18,6 @@ export function detectUploadBase(sheets){
     }
   }
   return candidates.size===1?[...candidates][0]:'';
-}
-
-export function unsupportedUploadReason(sheets){
-  for(const {rows} of sheets){
-    for(const row of rows.slice(0,15)){
-      const headers=row.map(normalize),has=(...values)=>values.every(value=>headers.includes(value));
-      if(has('fecha auditoria','colab','id cdm','pdp id','accion','casuistica','skill racional','ipc')&&!has('resultado')&&!has('accion correcta')){
-        return 'Exportación de Auditorías MeLi. Falta la columna Resultado o Acción correcta para distinguir las tareas con y sin error.';
-      }
-      if(has('group id','suggestion id','domain code','user id','error activacion')&&!has('accion correcta')){
-        return 'Back Catalog. Para contar creaciones y correcciones falta la fecha de publicación. La exportación incluye FECHA_CREACION.';
-      }
-    }
-  }
-  return '';
 }
 
 export function findUploadConflicts(entries){
@@ -54,8 +41,8 @@ export function setupBulkUpload({$,readSheets,analyze,save,publish,allowed,lock}
     for(const entry of entries){
       const row=node('tr'),file=node('td',entry.file.name),type=node('td'),select=node('select');
       select.setAttribute('aria-label','Tipo de base de '+entry.file.name);
-      select.append(new Option('Elegí una base',''),...Object.entries(baseLabels).map(([key,label])=>new Option(label,key)));
-      select.value=entry.type;select.disabled=busy||entry.state==='saved';
+      select.append(new Option('Elegí una base',''),...Object.entries(baseLabels).filter(([key])=>!key.startsWith('origen_')||key===entry.type).map(([key,label])=>new Option(label,key)));
+      select.value=entry.type;select.disabled=busy||entry.state==='saved'||entry.source;
       select.onchange=()=>{entry.type=select.value;entry.plan=null;entry.state='pending';entry.message='Pendiente de revisión';render();};type.append(select);
       const detail=node('td',entry.message);
       if(entry.plan?.issues?.length){
@@ -83,9 +70,9 @@ export function setupBulkUpload({$,readSheets,analyze,save,publish,allowed,lock}
         const bytes=await file.arrayBuffer(),digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),byte=>byte.toString(16).padStart(2,'0')).join('');
         if(current!==revision)return;
         if(entries.some(entry=>entry.digest===digest))continue;
-        let type='',unsupported='',message='Pendiente de revisión';
-        try{const sheets=await readSheets(file);type=detectUploadBase(sheets);unsupported=type?'':unsupportedUploadReason(sheets);if(!type)message=unsupported||'No reconocido: elegí el tipo de base';}catch(error){message=error.message;}
-        entries.push({file,digest,type,unsupported,message,state:'pending',plan:null});render();
+        let type='',message='Pendiente de revisión';
+        try{const sheets=await readSheets(file);type=detectUploadBase(sheets);if(!type)message='No reconocido: elegí el tipo de base';}catch(error){message=error.message;}
+        entries.push({file,digest,type,source:type.startsWith('origen_'),message,state:'pending',plan:null});render();
       }
       status.textContent='Revisá los tipos detectados y pulsá «Revisar archivos».';
     }catch(error){status.textContent=error.message;}
@@ -98,7 +85,7 @@ export function setupBulkUpload({$,readSheets,analyze,save,publish,allowed,lock}
       for(const entry of entries){
         if(entry.state==='saved')continue;
         entry.plan=null;entry.message='Revisando…';render();status.textContent='Revisando '+entry.file.name;
-        try{if(entry.unsupported)throw Error(entry.unsupported);if(!entry.type)throw Error('Elegí el tipo de base.');if(entry.type==='productividad'&&!/\.(xlsm|xlsx)$/i.test(entry.file.name))throw Error('Para Productividad, seleccioná Evolución Productividad (.xlsm o .xlsx), con las hojas Base diaria y Base creaciones.');entry.plan=await analyze(entry.file,entry.type,month.value);if(current!==revision)return;entry.state='ready';entry.message=entry.plan.summary;}
+        try{if(!entry.type)throw Error('Elegí el tipo de base.');if(entry.type==='productividad'&&!/\.(xlsm|xlsx)$/i.test(entry.file.name))throw Error('Para Productividad, seleccioná Evolución Productividad (.xlsm o .xlsx), con las hojas Base diaria y Base creaciones.');entry.plan=await analyze(entry.file,entry.type,month.value,entry.digest);if(current!==revision)return;entry.state='ready';entry.message=entry.plan.summary;}
         catch(error){if(current!==revision)return;entry.state='error';entry.message=error.message;}
         render();
       }
@@ -115,7 +102,7 @@ export function setupBulkUpload({$,readSheets,analyze,save,publish,allowed,lock}
         // Una escritura parcial puede necesitar publicación aunque este archivo falle.
         if(['productividad','holds','finalizadas'].includes(entry.type))needsPublication=true;
         await save(entry.file,entry.type,entry.plan);if(current!==revision)return;
-        entry.state='saved';entry.message='Cargado';render();
+        entry.state='saved';entry.message=entry.source?'Original archivado':'Cargado';render();
       }
       active=null;
       if(needsPublication){status.textContent='Publicando los KPI actualizados…';await publish();if(current!==revision)return;needsPublication=false;}
