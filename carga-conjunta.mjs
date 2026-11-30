@@ -26,7 +26,7 @@ export function unsupportedUploadReason(sheets){
         return 'Exportación de Auditorías MeLi. Falta la columna Resultado o Acción correcta para distinguir las tareas con y sin error.';
       }
       if(has('group id','suggestion id','domain code','user id','error activacion')&&!has('accion correcta')){
-        return 'Exportación de Back Catalog. Este archivo no contiene las hojas Base diaria y Base creaciones ni el resultado de una auditoría.';
+        return 'Back Catalog. Para contar creaciones y correcciones falta la fecha de publicación. La exportación incluye FECHA_CREACION.';
       }
     }
   }

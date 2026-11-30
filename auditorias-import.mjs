@@ -82,6 +82,7 @@ export function auditDate(value, serialDate) {
     if (parsed) return parsed.y + '-' + pad(parsed.m) + '-' + pad(parsed.d);
   }
   const text = valueOf(value);
+  if (normalized(text) === 'null') return '';
   const local = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(text);
   if (local) return local[3] + '-' + pad(local[2]) + '-' + pad(local[1]);
   const named = /^(\d{1,2})\s+(\p{L}+)\.?\s+(\d{4})$/iu.exec(text);
@@ -114,6 +115,8 @@ export function mapAuditRows(sheet, defaultPeriod, serialDate) {
       const cell = cells[mapping[key]];
       row[key] = key === 'fecha' ? auditDate(cell, serialDate) : valueOf(cell);
     }
+    if (!row.fecha && (!row.periodo || normalized(row.periodo) === 'null')) row.periodo = defaultPeriod;
+    const dateOrPeriod = row.fecha || row.periodo;
     if (correctionExport) {
       row.flujo = auditSourceFlow(row) || 'SDC';
       const failedChecks = checks.filter(([, index]) => normalized(cells[index]) !== 'ok');
@@ -125,15 +128,14 @@ export function mapAuditRows(sheet, defaultPeriod, serialDate) {
     if(creation){
       const suggestion=valueOf(cells[creation.suggestion]),attribute=valueOf(cells[creation.attribute]);
       row.flujo='SCP';row.tipo='SCP · '+attribute;row.cdm=suggestion;
-      row.externo=suggestion&&attribute&&row.fecha&&row.idMeli?'scp:'+JSON.stringify([suggestion,attribute,row.fecha,row.idMeli]):'';
+      row.externo=suggestion&&attribute&&dateOrPeriod&&row.idMeli?'scp:'+JSON.stringify([suggestion,attribute,dateOrPeriod,row.idMeli]):'';
       const failed=[['Check TL',creation.check],['Check motivo TL',creation.reasonCheck]].filter(([,index])=>normalized(cells[index])!=='ok');
       if(!failed.length)row.resultado='null';
       else if(!row.resultado||normalized(row.resultado)==='null')row.resultado='Acción correcta no informada · '+failed.map(([label,index])=>label+' ('+(valueOf(cells[index])||'sin valor')+')').join(' · ');
     }
-    if (!row.fecha) row.periodo ||= defaultPeriod;
     if (composite) {
-      row.externo = row.fecha && row.flujo && row.cdm && row.producto && row.item ?
-        'netkel:' + JSON.stringify([row.fecha, row.flujo.toUpperCase(), row.idMeli.toLowerCase(),
+      row.externo = dateOrPeriod && row.flujo && row.cdm && row.producto && row.item ?
+        'netkel:' + JSON.stringify([dateOrPeriod, row.flujo.toUpperCase(), row.idMeli.toLowerCase(),
           row.cdm, row.producto, row.item, row.variante]) : '';
     }
     return [row];
