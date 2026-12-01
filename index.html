@@ -1361,7 +1361,7 @@ const firebaseConfig={apiKey:'AIzaSyB7edb0wGmf86KVrca5zkBTju7wg_zVDFk',authDomai
 const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app);
 import {setupAudits} from './auditorias-ui.mjs?v=mes-referencia';
 import {createSparkAudits} from './auditorias-spark.mjs?v=plazo';
-import {pmFlowLabels,pmOperationalFlow,initiativeFlow,pmTaskDistribution,finalizadasOverview} from './pm-analytics.mjs?v=resumen-finalizadas';
+import {pmFlowLabels,pmOperationalFlow,initiativeFlow,pmTaskDistribution,finalizadasOverview} from './pm-analytics.mjs?v=resumen-finalizadas-2';
 
 const sparkAuditCall=createSparkAudits({db,doc,getDocs,collection,query,where,documentId,runTransaction,serverTimestamp,
  currentUid:()=>auth.currentUser?.uid,currentMeli:()=>profileData?.idMeli,currentRole:()=>profileData?.rol});
@@ -3398,15 +3398,15 @@ function renderPmOverview(){
   done=overview.done;postponed=overview.postponed;mixed=overview.mixed;
   average=productivityTotals(mixed).average;
  }
- $('pmAvg').textContent=average===null?'—':fmt(average);$('pmDone').textContent=overview&&!overview.complete?'Sin datos':fmt(done);$('pmPost').textContent=overview&&!overview.complete?'Sin datos':fmt(postponed);$('pmAll').textContent=overview?(sourceRows.length?fmt(overview.total):'Sin datos'):fmt(done+postponed);$('pmDaysNote').textContent=fmt(mixed.length)+(mixed.length===1?' jornada computable':' jornadas computables');
+ $('pmAvg').textContent=average===null?'—':fmt(average);$('pmDone').textContent=overview&&!overview.coveredTotal?'Sin datos':fmt(done);$('pmPost').textContent=overview&&!overview.coveredTotal?'Sin datos':fmt(postponed);$('pmAll').textContent=overview?(sourceRows.length?fmt(overview.total):'Sin datos'):fmt(done+postponed);$('pmDaysNote').textContent=fmt(mixed.length)+(mixed.length===1?' jornada computable':' jornadas computables')+(overview?.missing&&overview.coveredTotal?' · cobertura parcial':'');
 
  const flowTotal=gestionCache.filter(r=>weeklyMatches(r.fecha)&&(!who||r.id===who)&&includedRecord(r)).reduce((sum,r)=>sum+(Number(r.total)||0),0);
  $('pmFlowTotal').textContent=isPmPanel()?fmt(Object.values(pmTaskDistribution(gestionCache.filter(r=>weeklyMatches(r.fecha)&&(!who||r.id===who)&&includedRecord(r)))).reduce((a,b)=>a+b,0)):fmt(flowTotal);
  const goal=$('pmGoalStatus');
  goal.dataset.state=average===null||minimum==null?'empty':average>=minimum?'met':'below';
  goal.textContent=minimumText(average,minimum);
- $('pmPostNote').textContent=overview&&!overview.complete?'Reimportá Finalizadas para completar el dato':done+postponed?fmt(postponed/(done+postponed)*100)+'% del volumen gestionado':'Sin volumen en el período';
- $('pmDoneNote').textContent=overview?(overview.complete?'Finalizadas · sin postergación':'Reimportá Finalizadas para completar el dato'):done+postponed?fmt(done/(done+postponed)*100)+'% del volumen gestionado':'Sin volumen en el período';
+ $('pmPostNote').textContent=overview&&!overview.coveredTotal?'Sin desglose publicado de Finalizadas':overview?.missing?'Sobre '+fmt(overview.coveredTotal)+' tareas con desglose':done+postponed?fmt(postponed/(done+postponed)*100)+'% del volumen gestionado':'Sin volumen en el período';
+ $('pmDoneNote').textContent=overview?(overview.coveredTotal?(overview.missing?'Cobertura parcial · '+fmt(overview.coveredTotal)+' de '+fmt(overview.total)+' tareas':'Finalizadas · sin postergación'):'Sin desglose publicado de Finalizadas'):done+postponed?fmt(done/(done+postponed)*100)+'% del volumen gestionado':'Sin volumen en el período';
  $('pmTrendNote').textContent=overview?(overview.weekly.length<2?'Sin comparación · Se necesitan 2 semanas':
   overview.weekly.map(([week,value])=>week+': '+fmt(value)+' tareas/jornada').join(' · ')):
   $('headerDelta').textContent+' · '+$('headerCompare').textContent;

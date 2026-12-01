@@ -43,11 +43,13 @@ export function pmPeopleDistribution(rows) {
 
 export function finalizadasOverview(rows, weekOf, isComputable) {
   const total = rows.reduce((sum, row) => sum + (Number(row.total) || 0), 0);
-  const complete = rows.length > 0 && rows.every(row => row.postpuestasPorFlujo != null || !row.total);
+  const covered = rows.filter(row => row.postpuestasPorFlujo != null && row.total > 0);
+  const coveredTotal = covered.reduce((sum, row) => sum + Number(row.total), 0);
+  const missing = total - coveredTotal;
   let postponed = 0;
   const mixed = [], weeks = new Map();
-  if (complete) {
-    for (const row of rows) {
+  {
+    for (const row of covered) {
       let mixedTasks = 0;
       for (const [initiative, count] of Object.entries(row.flujos || {})) {
         const posts = Number(row.postpuestasPorFlujo?.[initiative]) || 0;
@@ -65,5 +67,5 @@ export function finalizadasOverview(rows, weekOf, isComputable) {
   }
   const weekly = [...weeks].sort(([a], [b]) => a.localeCompare(b)).slice(-2)
     .map(([key, week]) => [key, week.tasks / week.days]);
-  return {total, complete, done: complete ? total - postponed : 0, postponed, mixed, weekly};
+  return {total, coveredTotal, missing, done: coveredTotal - postponed, postponed, mixed, weekly};
 }
