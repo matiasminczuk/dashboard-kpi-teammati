@@ -1361,7 +1361,7 @@ const firebaseConfig={apiKey:'AIzaSyB7edb0wGmf86KVrca5zkBTju7wg_zVDFk',authDomai
 const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app);
 import {setupAudits} from './auditorias-ui.mjs?v=mes-referencia';
 import {createSparkAudits} from './auditorias-spark.mjs?v=plazo';
-import {pmFlowLabels,initiativeFlow,pmTaskDistribution,finalizadasOverview,finalizadasProductivity} from './pm-analytics.mjs?v=clasificacion-operativa';
+import {pmFlowLabels,pmOperationalFlow,initiativeFlow,pmTaskDistribution,finalizadasOverview} from './pm-analytics.mjs?v=productividad-base-diaria';
 
 const sparkAuditCall=createSparkAudits({db,doc,getDocs,collection,query,where,documentId,runTransaction,serverTimestamp,
  currentUid:()=>auth.currentUser?.uid,currentMeli:()=>profileData?.idMeli,currentRole:()=>profileData?.rol});
@@ -1508,7 +1508,7 @@ const table=$('previewTable');table.replaceChildren();if(!data.length){table.tex
 function normalize(v){return String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase().replace(/\s+/g,' ');}
 function numeric(v){if(typeof v==='number')return Number.isFinite(v)?v:NaN;const t=String(v??'').trim();if(!t)return NaN;return Number(t.replace(',','.'));}
 function dateKey(v){if(v instanceof Date&&!isNaN(v))return v.toISOString().slice(0,10);if(typeof v==='number'&&v>30000&&v<80000){const d=XLSX.SSF.parse_date_code(v);if(d)return `${d.y}-${String(d.m).padStart(2,'0')}-${String(d.d).padStart(2,'0')}`;}const t=String(v??'').trim();if(/^\d{4}-\d{2}-\d{2}/.test(t))return t.slice(0,10);const m=t.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);if(m)return `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;return '';}
-function analyzeBase(sheet,metric){const matrix=XLSX.utils.sheet_to_json(workbook.Sheets[sheet],{header:1,defval:'',raw:true,blankrows:false});const header=matrix[0]||[];const col=name=>header.findIndex(h=>normalize(h)===normalize(name));const indices={date:col('Fecha'),id:col('ID MELI'),name:col('Colaborador'),team:col('Equipo'),value:col(metric)};if(Object.values(indices).some(i=>i<0))throw Error(`La hoja «${sheet}» no tiene todas las columnas requeridas: Fecha, ID MELI, Colaborador, Equipo, ${metric}.`);const roleColumn=col('Rol'),selected=new Map(),issues=[];let teamRows=0,duplicates=0;for(let i=1;i<matrix.length;i++){const r=matrix[i];const sourceId=String(r[indices.id]??'').trim();if(inactiveRosterIds.has(sourceId))continue;const rowTeam=currentRosterTeams.get(sourceId)||validTeam(r[indices.team]);if(isPM?!rowTeam:rowTeam!==selectedTeam)continue;teamRows++;const date=dateKey(r[indices.date]),id=String(r[indices.id]??'').trim(),name=String(r[indices.name]??'').trim(),value=numeric(r[indices.value]);if(!date||!id||!name||!Number.isFinite(value)||value<0){issues.push(`Fila ${i+1} de «${sheet}»: fecha, ID, nombre o cantidad inválidos.`);continue;}const key=`${date}|${id}`;if(selected.has(key))duplicates++;selected.set(key,{date,id,name,value,equipo:rowTeam,rolOrigen:String(r[roleColumn]??'').trim()});}return {sheet,metric,teamRows,duplicates,issues,records:[...selected.values()]};}
+function analyzeBase(sheet,metric){const matrix=XLSX.utils.sheet_to_json(workbook.Sheets[sheet],{header:1,defval:'',raw:true,blankrows:false});const header=matrix[0]||[];const col=name=>header.findIndex(h=>normalize(h)===normalize(name));const indices={date:col('Fecha'),id:col('ID MELI'),name:col('Colaborador'),team:col('Equipo'),value:col(metric)};if(Object.values(indices).some(i=>i<0))throw Error(`La hoja «${sheet}» no tiene todas las columnas requeridas: Fecha, ID MELI, Colaborador, Equipo, ${metric}.`);const roleColumn=col('Rol'),selected=new Map(),issues=[];let teamRows=0,duplicates=0;for(let i=1;i<matrix.length;i++){const r=matrix[i];const sourceId=String(r[indices.id]??'').trim();if(inactiveRosterIds.has(sourceId)&&!isPM)continue;const rowTeam=currentRosterTeams.get(sourceId)||validTeam(r[indices.team]);if(isPM?!rowTeam:rowTeam!==selectedTeam)continue;teamRows++;const date=dateKey(r[indices.date]),id=String(r[indices.id]??'').trim(),name=String(r[indices.name]??'').trim(),value=numeric(r[indices.value]);if(!date||!id||!name||!Number.isFinite(value)||value<0){issues.push(`Fila ${i+1} de «${sheet}»: fecha, ID, nombre o cantidad inválidos.`);continue;}const key=`${date}|${id}`;if(selected.has(key))duplicates++;selected.set(key,{date,id,name,value,equipo:rowTeam,rolOrigen:String(r[roleColumn]??'').trim()});}return {sheet,metric,teamRows,duplicates,issues,records:[...selected.values()]};}
 function correctionBase(){
  const candidates=['Base correcciones','Base diaria','Base creaciones'].filter(sheet=>{
   if(!workbook.Sheets[sheet])return false;
@@ -1535,7 +1535,7 @@ async function prepareImport(daily,creations,corrections){
     if(!base)continue;
     for(const r of base.records){
       if(!/^[a-zA-Z0-9_-]{1,100}$/.test(r.id))throw Error('ID MELI incompatible con Firestore: '+r.id);
-      if(!byId.has(r.id))byId.set(r.id,{name:r.name,equipo:r.equipo,records:[]});
+      if(!byId.has(r.id))byId.set(r.id,{name:r.name,equipo:r.equipo,records:[],historical:inactiveRosterIds.has(r.id)});
       byId.get(r.id).records.push({id:r.id,fecha:r.date,tipo,cantidad:r.value,colaborador:r.name,equipo:r.equipo,...(r.rolOrigen?{rolOrigen:r.rolOrigen,flujoOperativo:operationalFlow(r.rolOrigen)}:{})});
     }
   }
@@ -1573,7 +1573,8 @@ bindBulkHandler('confirmImport','click',async()=>{
     for(const [id,person] of plan.byId){
       // Sincronizar siempre el equipo desde el Excel, incluso si las jornadas no cambiaron.
       // merge:true conserva otros campos históricos de la ficha.
-      operations.push({ref:doc(db,'kpis',id),data:{idMeli:id,nombre:person.name,equipo:person.equipo,actualizadoEn:serverTimestamp()},merge:true});
+      const profile=person.historical?{historicoProductividad:true,equipoHistorico:person.equipo}: {equipo:person.equipo};
+      operations.push({ref:doc(db,'kpis',id),data:{idMeli:id,nombre:person.name,...profile,actualizadoEn:serverTimestamp()},merge:true});
     }
     for(const change of plan.changes){
       const r=change.record;
@@ -1641,7 +1642,7 @@ function includedRecord(){return true;}
 function refreshPeopleCount(){const names=new Set(kpiCache.map(r=>r.id));const included=[...names].filter(id=>!excludedPeople.has(id)).length;$('peopleCount').textContent=`${included} de ${names.size} catalogadores incluidos en el promedio general.`;}
 function renderPeopleChecklist(){
  const box=$('peopleControl'),list=$('peopleChecklist');box.hidden=!isAdmin;if(!isAdmin){list.replaceChildren();$('peopleCount').textContent='';return;}
- const names=new Map();for(const r of kpiCache)names.set(r.id,r.colaborador);
+ const names=new Map();for(const r of [...gestionCache,...kpiCache])names.set(r.id,r.colaborador);
  list.replaceChildren();for(const [id,name] of [...names].sort((a,b)=>a[1].localeCompare(b[1],'es'))){
    const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.checked=!excludedPeople.has(id);check.setAttribute('aria-label','Incluir a '+name);
    check.addEventListener('change',()=>{if(check.checked)excludedPeople.delete(id);else excludedPeople.add(id);saveExcludedPeople();refreshPeopleCount();renderKpis();});
@@ -2098,9 +2099,9 @@ function devAuditPeriod(audit){
 }
 function applyPublishedData(items){
  inactiveRosterIds=new Set(items.filter(item=>item.activo===false).map(item=>String(item.idMeli)));
- items=items.filter(item=>item.activo!==false||(isPM&&item.historicoFinalizadas===true))
-  .map(item=>isPM&&item.historicoFinalizadas?{...item,equipo:item.equipoHistorico||''}:item);
- const filters=devFilters.state();filters.teams=filters.teams.filter(team=>Boolean(validTeam(team)));const availableHistory=new Set(items.filter(item=>item.historicoFinalizadas).map(item=>String(item.idMeli)));filters.people=filters.people.filter(id=>!inactiveRosterIds.has(String(id))||availableHistory.has(String(id)));
+ items=items.filter(item=>item.activo!==false||(isPM&&(item.historicoFinalizadas===true||item.historicoProductividad===true)))
+  .map(item=>isPM&&(item.historicoFinalizadas||item.historicoProductividad)?{...item,equipo:item.equipoHistorico||''}:item);
+ const filters=devFilters.state();filters.teams=filters.teams.filter(team=>Boolean(validTeam(team)));const availableHistory=new Set(items.filter(item=>item.historicoFinalizadas||item.historicoProductividad).map(item=>String(item.idMeli)));filters.people=filters.people.filter(id=>!inactiveRosterIds.has(String(id))||availableHistory.has(String(id)));
  const personalId=String(profileData?.idMeli||'').trim();
  publishedItems=!isAdmin?items.filter(item=>personalId&&String(item.idMeli)===personalId):!isPM?items.filter(item=>selectedTeam&&validTeam(item.equipo)===selectedTeam):items;applyTeamView();}
 let pmReviewOriginal=null;
@@ -2144,7 +2145,7 @@ function arrangePmReview(){
  document.querySelector('.pm-flow-panel h2').textContent='Tareas trabajadas por flujo';
  document.querySelector('.pm-flow-heading p').textContent='Tareas finalizadas · período seleccionado';
  document.querySelector('#pmFlowTotal').parentElement.firstChild.textContent='Total de tareas ';
- $('pmDone').closest('article').querySelector('small').textContent='Tareas de Productividad';
+ $('pmDone').closest('article').querySelector('small').textContent='Finalizadas sin postergación';
  $('pmAll').closest('article').querySelector('span').textContent='Todas las filas de Finalizadas';
  $('pmDone').closest('article').title='Filas de Finalizadas con Fue Postpuesta = false.';
  $('gTotalTasks').closest('article').title='Base de Finalizadas: cierres por fecha de finalización.';
@@ -2196,10 +2197,7 @@ function applyTeamView(){
 
  holdsCache=personalRows(items.flatMap(x=>x.holds||[]));
  gestionCache=isPmPanel()?personalRows(items.flatMap(x=>(x.gestion||[]).map(row=>({...row,id:String(x.idMeli),equipo:x.equipo})))):personalRows(items.flatMap(x=>x.gestion||[]));
- if(isPmPanel()){
-  const imported=kpiCache.filter(row=>row.tipo!=='tareas');
-  kpiCache=[...imported,...finalizadasProductivity(gestionCache)];
- }
+ if(isPmPanel())kpiCache=kpiCache.map(row=>({...row,flujoOperativo:pmOperationalFlow(row.flujoOperativo||row.rolOrigen)}));
  kpiLoaded=true;if(isAdmin)loadExcludedPeople();
  const sel=$('personFilter');sel.replaceChildren();const all=document.createElement('option');all.value='';all.textContent=isAdmin?'Todos los catalogadores':'Mi productividad';sel.appendChild(all);
  if(isAdmin){const names=new Map();for(const r of kpiCache)names.set(r.id,r.colaborador);for(const [id,name] of [...names].sort((a,b)=>a[1].localeCompare(b[1],'es'))){const opt=document.createElement('option');opt.value=id;opt.textContent=name;sel.appendChild(opt);}appendQualityPeople();sel.value=[...sel.options].some(option=>option.value===old)?old:'';}
@@ -2246,17 +2244,17 @@ bindBulkHandler('publishKpis','click',async()=>{
  try{
   const uid=auth.currentUser.uid,versions=[];
   const persons=await getDocs(collection(db,'kpis'));let totalRead=persons.size,updated=0;
-  const sinEquipo=persons.docs.filter(p=>p.data().activo!==false&&!p.data().historicoFinalizadas&&!validTeam(p.data().equipo));
+  const sinEquipo=persons.docs.filter(p=>p.data().activo!==false&&!p.data().historicoFinalizadas&&!p.data().historicoProductividad&&!validTeam(p.data().equipo));
   if(sinEquipo.length)throw Error(`${sinEquipo.length} catalogador(es) sin equipo válido en kpis (ej.: ${sinEquipo.slice(0,5).map(p=>p.data().nombre||p.id).join(', ')}). Corregí la asignación desde el Excel antes de publicar. No se modificó ninguna ficha publicada.`);
   for(const person of persons.docs){
    const profile=person.data(),team=validTeam(profile.equipo);
-   const history=profile.historicoFinalizadas===true&&(profile.activo===false||!team);
+   const history=(profile.historicoFinalizadas===true||profile.historicoProductividad===true)&&(profile.activo===false||!team);
    if(profile.activo===false&&!history)continue;
    const id=person.id,name=String(profile.nombre||id);
    const snap=await getDocs(collection(db,'kpis',id,'registros'));totalRead+=snap.size;
    const tareas=[],gestion=[],holdsByDay=new Map(),holdsErrores=[],holdReasons=[];
    const newerHolds=new Set(snap.docs.filter(d=>d.data().tipo==='hold'&&d.data().versionHold===2).map(d=>String(d.data().idCDM)));
-   for(const item of snap.docs){const r=item.data();if(!r.fecha||history&&r.tipo!=='gestion')continue;
+   for(const item of snap.docs){const r=item.data();if(!r.fecha||history&&r.tipo!=='gestion'&&(!profile.historicoProductividad||!['tareas','creaciones','correcciones'].includes(r.tipo)))continue;
     if(['tareas','creaciones','correcciones'].includes(r.tipo)&&Number.isFinite(Number(r.cantidad)))tareas.push({id,fecha:r.fecha,tipo:r.tipo,cantidad:Number(r.cantidad),colaborador:String(r.colaborador||name),...(r.rolOrigen?{rolOrigen:r.rolOrigen,flujoOperativo:operationalFlow(r.rolOrigen)}:{})});
     else if(r.tipo==='gestion')gestion.push({id,fecha:r.fecha,colaborador:name,tipo:'gestion',versionGestion:r.versionGestion,total:Number(r.total)||0,flujos:r.flujos||{},...(r.postpuestasPorFlujo?{postpuestasPorFlujo:r.postpuestasPorFlujo}:{}),franjas:r.franjas||[],cierresValidos:Number(r.cierresValidos)||0,ultimas3:Number(r.ultimas3)||0,primerInicio:r.primerInicio??null,ultimoCierre:r.ultimoCierre??null});
     else if(r.tipo==='hold'){if(r.versionHold!==2&&newerHolds.has(String(r.idCDM)))continue;const qty=r.versionHold===2?(Number(r.cantidad)||0):1;holdsByDay.set(r.fecha,(holdsByDay.get(r.fecha)||0)+qty);for(const action of r.accionesCorrectas||[])holdsErrores.push({...action,fecha:r.fecha,idCDM:r.idCDM,id,colaborador:name});for(const reason of r.motivosHold||[])holdReasons.push({...reason,fecha:r.fecha,idCDM:r.idCDM,id,colaborador:name});}
@@ -2265,7 +2263,7 @@ bindBulkHandler('publishKpis','click',async()=>{
    // Firestore limita cada documento a 1 MiB; avisar antes de publicar documentos demasiado grandes.
    if(auth.currentUser?.uid!==uid)throw Error('La sesión cambió durante la publicación.');
    const payload={idMeli:id,nombre:name,equipo:history?'':team,tareas,holds,gestion,holdsErrores,holdReasons,version:16,
-    ...(history?{activo:false,historicoFinalizadas:true,equipoHistorico:team}:{})};
+    ...(history?{activo:false,historicoFinalizadas:profile.historicoFinalizadas===true,historicoProductividad:profile.historicoProductividad===true,equipoHistorico:validTeam(profile.equipoHistorico)||team}:{})};
    payload.notificacionVersion=await notificationDigest(payload);
    payload.notificacionSecciones=Object.fromEntries(await Promise.all(
     Object.entries({productividad:tareas,holds,finalizadas:gestion}).map(async ([seccion,datos])=>[seccion,await notificationDigest(datos)])
@@ -3436,15 +3434,14 @@ function renderPmOverview(){
  let done=rows.reduce((n,r)=>n+(Number(r.cantidad)||0),0);
  const posts=holdsCache.filter(r=>isVisiblePeriod(r.fecha)&&(!who||r.id===who)&&includedRecord(r)&&weeklyMatches(r.fecha));
  let postponed=posts.reduce((n,r)=>n+(Number(r.cantidad)||0),0);
- let mixed=rows.filter(row=>row.flujoOperativo==='mixto');
- let average=productivityTotals(mixed).average,minimum=productivityGoals.mixto;
+ const mixed=rows.filter(row=>row.flujoOperativo==='mixto');
+ const average=productivityTotals(mixed).average,minimum=productivityGoals.mixto;
  const sourceRows=isPmPanel()?gestionCache.filter(r=>isVisiblePeriod(r.fecha)&&weeklyMatches(r.fecha)&&(!who||r.id===who)&&includedRecord(r)):null;
- const overview=sourceRows?finalizadasOverview(sourceRows,isoWeek,row=>isKpiDay(row,excluded)):null;
+ const overview=sourceRows?finalizadasOverview(sourceRows):null;
  if(overview){
-  done=overview.done;postponed=overview.postponed;mixed=overview.mixed;
-  average=productivityTotals(mixed).average;
+  done=overview.done;postponed=overview.postponed;
  }
- $('pmAvg').textContent=average===null?'—':fmt(average);$('pmDone').textContent=overview&&!overview.coveredTotal?'Sin datos':fmt(done);$('pmPost').textContent=overview&&!overview.coveredTotal?'Sin datos':fmt(postponed);$('pmAll').textContent=overview?(sourceRows.length?fmt(overview.total):'Sin datos'):fmt(done+postponed);$('pmDaysNote').textContent=fmt(mixed.length)+(mixed.length===1?' jornada computable':' jornadas computables')+(overview?.missing&&overview.coveredTotal?' · cobertura parcial':'');
+ $('pmAvg').textContent=average===null?'—':fmt(average);$('pmDone').textContent=overview&&!overview.coveredTotal?'Sin datos':fmt(done);$('pmPost').textContent=overview&&!overview.coveredTotal?'Sin datos':fmt(postponed);$('pmAll').textContent=overview?(sourceRows.length?fmt(overview.total):'Sin datos'):fmt(done+postponed);$('pmDaysNote').textContent=fmt(mixed.length)+(mixed.length===1?' jornada computable':' jornadas computables')+(overview?' · Base diaria':'');
 
  const flowTotal=gestionCache.filter(r=>weeklyMatches(r.fecha)&&(!who||r.id===who)&&includedRecord(r)).reduce((sum,r)=>sum+(Number(r.total)||0),0);
  $('pmFlowTotal').textContent=isPmPanel()?fmt(Object.values(pmTaskDistribution(gestionCache.filter(r=>weeklyMatches(r.fecha)&&(!who||r.id===who)&&includedRecord(r)))).reduce((a,b)=>a+b,0)):fmt(flowTotal);
@@ -3453,9 +3450,7 @@ function renderPmOverview(){
  goal.textContent=minimumText(average,minimum);
  $('pmPostNote').textContent=overview&&!overview.coveredTotal?'Sin desglose publicado de Finalizadas':overview?.missing?'Sobre '+fmt(overview.coveredTotal)+' tareas con desglose':done+postponed?fmt(postponed/(done+postponed)*100)+'% del volumen gestionado':'Sin volumen en el período';
  $('pmDoneNote').textContent=overview?(overview.coveredTotal?(overview.missing?'Cobertura parcial · '+fmt(overview.coveredTotal)+' de '+fmt(overview.total)+' tareas':'Finalizadas · sin postergación'):'Sin desglose publicado de Finalizadas'):done+postponed?fmt(done/(done+postponed)*100)+'% del volumen gestionado':'Sin volumen en el período';
- $('pmTrendNote').textContent=overview?(overview.weekly.length<2?'Sin comparación · Se necesitan 2 semanas':
-  overview.weekly.map(([week,value])=>week+': '+fmt(value)+' tareas/jornada').join(' · ')):
-  $('headerDelta').textContent+' · '+$('headerCompare').textContent;
+ $('pmTrendNote').textContent=overview&&!mixed.length?'Sin datos publicados de Base diaria':$('headerDelta').textContent+' · '+$('headerCompare').textContent;
  $('pmScope').textContent=dashboardScope();
  $('employeePeriodNote').textContent='Indicadores · '+$('pmPeriodToggle').textContent.replace('⌄','').trim();
  const chart=$('pmPostChart');chart.replaceChildren();
@@ -3615,7 +3610,8 @@ bulkUpload=setupBulkUpload({$,allowed:()=>canImportBases()&&!resetBasesBusy,
   }
   if(type==='auditorias'){await auditFeatures.saveBatch(prepared.request);return;}
   const spec={productividad:['confirmImport','importStatus'],holds:['confirmHoldsImport','holdsImportStatus'],finalizadas:['confirmGestionImport','gestionImportStatus'],calidad:['confirmCalidadImport','calidadImportStatus']};
-  if(type!=='calidad'&&!prepared.plan.changes.length&&!prepared.plan.historicalUpdates?.size)return;
+  const needsHistoricalProfile=type==='productividad'&&[...prepared.plan.byId.values()].some(person=>person.historical);
+  if(type!=='calidad'&&!prepared.plan.changes.length&&!prepared.plan.historicalUpdates?.size&&!needsHistoricalProfile)return;
   if(type==='productividad')importPlan=prepared.plan;else if(type==='holds')holdsImportPlan=prepared.plan;else if(type==='finalizadas')gestionPlan=prepared.plan;else calidadPlan=prepared.plan;
   const [button,status]=spec[type];$(status).className='status';$(status).textContent='';bulkSaving=true;
   try{await bulkHandlers.get(button)();if(!$(status).classList.contains('good'))throw Error($(status).textContent||'No se completó la carga.');}finally{bulkSaving=false;}
