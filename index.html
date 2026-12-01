@@ -1413,12 +1413,12 @@ function dashboardScope(){
  return [period,team,devFilters.state().people.length?devFilters.state().people.length+' catalogadores':null].filter(Boolean).join(' · ');
 }
 let currentRosterTeams=new Map(),inactiveRosterIds=new Set();
-async function loadImportPeople(){
+async function loadImportPeople({includeHistory=false}={}){
  if(!canImportBases())throw Error('Tu cuenta no tiene permiso para cargar bases.');
- const snapshot=await getDocs(collection(db,'kpis')),people=new Map(),teams=new Map();
+ const snapshot=await getDocs(collection(db,'kpis')),people=new Map(),teams=new Map(),historical=new Map();
  currentRosterTeams=new Map();inactiveRosterIds=new Set();
- for(const document of snapshot.docs){const data=document.data();if(data.activo===false){inactiveRosterIds.add(document.id);continue;}const team=validTeam(data.equipo);if(!team)continue;currentRosterTeams.set(document.id,team);people.set(document.id,data.nombre||document.id);teams.set(document.id,team);}
- return {people,teams};
+ for(const document of snapshot.docs){const data=document.data();if(data.activo===false||(data.historicoFinalizadas===true&&!validTeam(data.equipo))){inactiveRosterIds.add(document.id);if(includeHistory)historical.set(document.id,data);continue;}const team=validTeam(data.equipo);if(!team){if(includeHistory)historical.set(document.id,data);continue;}currentRosterTeams.set(document.id,team);people.set(document.id,data.nombre||document.id);teams.set(document.id,team);}
+ return {people,teams,historical};
 }
 async function loadAccessPermission(user){
  if(auth.currentUser?.uid!==user.uid)return;
@@ -2098,8 +2098,9 @@ function devAuditPeriod(audit){
 }
 function applyPublishedData(items){
  inactiveRosterIds=new Set(items.filter(item=>item.activo===false).map(item=>String(item.idMeli)));
- items=items.filter(item=>item.activo!==false);
- const filters=devFilters.state();filters.teams=filters.teams.filter(team=>Boolean(validTeam(team)));filters.people=filters.people.filter(id=>!inactiveRosterIds.has(String(id)));
+ items=items.filter(item=>item.activo!==false||(isPM&&item.historicoFinalizadas===true))
+  .map(item=>isPM&&item.historicoFinalizadas?{...item,equipo:item.equipoHistorico||''}:item);
+ const filters=devFilters.state();filters.teams=filters.teams.filter(team=>Boolean(validTeam(team)));const availableHistory=new Set(items.filter(item=>item.historicoFinalizadas).map(item=>String(item.idMeli)));filters.people=filters.people.filter(id=>!inactiveRosterIds.has(String(id))||availableHistory.has(String(id)));
  const personalId=String(profileData?.idMeli||'').trim();
  publishedItems=!isAdmin?items.filter(item=>personalId&&String(item.idMeli)===personalId):!isPM?items.filter(item=>selectedTeam&&validTeam(item.equipo)===selectedTeam):items;applyTeamView();}
 let pmReviewOriginal=null;
@@ -2245,15 +2246,17 @@ bindBulkHandler('publishKpis','click',async()=>{
  try{
   const uid=auth.currentUser.uid,versions=[];
   const persons=await getDocs(collection(db,'kpis'));let totalRead=persons.size,updated=0;
-  const sinEquipo=persons.docs.filter(p=>p.data().activo!==false&&!validTeam(p.data().equipo));
+  const sinEquipo=persons.docs.filter(p=>p.data().activo!==false&&!p.data().historicoFinalizadas&&!validTeam(p.data().equipo));
   if(sinEquipo.length)throw Error(`${sinEquipo.length} catalogador(es) sin equipo válido en kpis (ej.: ${sinEquipo.slice(0,5).map(p=>p.data().nombre||p.id).join(', ')}). Corregí la asignación desde el Excel antes de publicar. No se modificó ninguna ficha publicada.`);
   for(const person of persons.docs){
-   if(person.data().activo===false)continue;
-   const id=person.id,name=String(person.data().nombre||id);
+   const profile=person.data(),team=validTeam(profile.equipo);
+   const history=profile.historicoFinalizadas===true&&(profile.activo===false||!team);
+   if(profile.activo===false&&!history)continue;
+   const id=person.id,name=String(profile.nombre||id);
    const snap=await getDocs(collection(db,'kpis',id,'registros'));totalRead+=snap.size;
    const tareas=[],gestion=[],holdsByDay=new Map(),holdsErrores=[],holdReasons=[];
    const newerHolds=new Set(snap.docs.filter(d=>d.data().tipo==='hold'&&d.data().versionHold===2).map(d=>String(d.data().idCDM)));
-   for(const item of snap.docs){const r=item.data();if(!r.fecha)continue;
+   for(const item of snap.docs){const r=item.data();if(!r.fecha||history&&r.tipo!=='gestion')continue;
     if(['tareas','creaciones','correcciones'].includes(r.tipo)&&Number.isFinite(Number(r.cantidad)))tareas.push({id,fecha:r.fecha,tipo:r.tipo,cantidad:Number(r.cantidad),colaborador:String(r.colaborador||name),...(r.rolOrigen?{rolOrigen:r.rolOrigen,flujoOperativo:operationalFlow(r.rolOrigen)}:{})});
     else if(r.tipo==='gestion')gestion.push({id,fecha:r.fecha,colaborador:name,tipo:'gestion',versionGestion:r.versionGestion,total:Number(r.total)||0,flujos:r.flujos||{},...(r.postpuestasPorFlujo?{postpuestasPorFlujo:r.postpuestasPorFlujo}:{}),franjas:r.franjas||[],cierresValidos:Number(r.cierresValidos)||0,ultimas3:Number(r.ultimas3)||0,primerInicio:r.primerInicio??null,ultimoCierre:r.ultimoCierre??null});
     else if(r.tipo==='hold'){if(r.versionHold!==2&&newerHolds.has(String(r.idCDM)))continue;const qty=r.versionHold===2?(Number(r.cantidad)||0):1;holdsByDay.set(r.fecha,(holdsByDay.get(r.fecha)||0)+qty);for(const action of r.accionesCorrectas||[])holdsErrores.push({...action,fecha:r.fecha,idCDM:r.idCDM,id,colaborador:name});for(const reason of r.motivosHold||[])holdReasons.push({...reason,fecha:r.fecha,idCDM:r.idCDM,id,colaborador:name});}
@@ -2261,7 +2264,8 @@ bindBulkHandler('publishKpis','click',async()=>{
    const holds=[...holdsByDay].map(([fecha,cantidad])=>({id,fecha,cantidad,colaborador:name}));
    // Firestore limita cada documento a 1 MiB; avisar antes de publicar documentos demasiado grandes.
    if(auth.currentUser?.uid!==uid)throw Error('La sesión cambió durante la publicación.');
-   const payload={idMeli:id,nombre:name,equipo:validTeam(person.data().equipo),tareas,holds,gestion,holdsErrores,holdReasons,version:16};
+   const payload={idMeli:id,nombre:name,equipo:history?'':team,tareas,holds,gestion,holdsErrores,holdReasons,version:16,
+    ...(history?{activo:false,historicoFinalizadas:true,equipoHistorico:team}:{})};
    payload.notificacionVersion=await notificationDigest(payload);
    payload.notificacionSecciones=Object.fromEntries(await Promise.all(
     Object.entries({productividad:tareas,holds,finalizadas:gestion}).map(async ([seccion,datos])=>[seccion,await notificationDigest(datos)])
@@ -2524,12 +2528,19 @@ bindBulkHandler('gestionFile','change',async event=>{
   const mode=$('gestionClock').value;
   const operationalClock=mode==='operativo'||(mode==='auto'&&gUsesOperationalClock(matrix.slice(1),[idx.start,idx.end]));
   const clockLabel=operationalClock?'Exportación operativa: las horas de 01 a 07 se leen como 13 a 19.':'Horas de 24 h o con AM/PM explícito.';
-  const {people,teams}=await loadImportPeople();const aggregated=new Map();let skipped=0,invalid=0,valid=0;
+  const {people,teams,historical}=await loadImportPeople({includeHistory:isPM});
+  const historicalUpdates=new Map(),aggregated=new Map();let skipped=0,invalid=0,valid=0;
   const ensureDay=(id,fecha)=>{const key=id+'|'+fecha;let rec=aggregated.get(key);if(!rec){rec={id,fecha,tipo:'gestion',colaborador:people.get(id),equipo:teams.get(id),versionGestion:G_SCHEMA,total:0,flujos:{},postpuestasPorFlujo:{},franjas:[0,0,0,0,0,0],cierresValidos:0,ultimas3:0,primerInicio:null,ultimoCierre:null};aggregated.set(key,rec);}return rec;};
   for(let i=1;i<matrix.length;i++){
-   const r=matrix[i],id=String(r[idx.id]??'').trim();if(!people.has(id)){skipped++;continue;}
+   const r=matrix[i],id=String(r[idx.id]??'').trim();
+   if(!people.has(id)&&(!isPM||!/^[-a-zA-Z0-9_]{1,100}$/.test(id)||/^null$/i.test(id))){skipped++;continue;}
    const fechaFin=parseHoldDate(r[idx.date]),fechaInicio=parseHoldDate(r[idx.startDate]),flow=String(r[idx.flow]??'').trim();
    if(!fechaFin||!flow){invalid++;continue;}
+   if(!people.has(id)){
+    const profile=historical.get(id);
+    people.set(id,profile?.nombre||id);teams.set(id,validTeam(profile?.equipo));
+    if(!profile?.historicoFinalizadas)historicalUpdates.set(id,{idMeli:id,nombre:profile?.nombre||id,equipo:'',activo:false,historicoFinalizadas:true});
+   }
    const postponed=normalize(r[idx.postponed]);
    if(!['true','false','si','no','1','0'].includes(postponed))throw Error('Fue Postpuesta inválido en la fila '+(i+1)+'.');
    // El flujo y el cierre corresponden al día de finalización.
@@ -2542,14 +2553,24 @@ bindBulkHandler('gestionFile','change',async event=>{
   if(!aggregated.size)throw Error('No se encontraron tareas del equipo en el archivo.');const byId=new Map();for(const r of aggregated.values()){if(!byId.has(r.id))byId.set(r.id,[]);byId.get(r.id).push(r);}
   const changes=[],stats={newCount:0,updatedCount:0,unchangedCount:0};for(const [id,recs] of byId){const snap=await getDocs(collection(db,'kpis',id,'registros'));const existing=new Map(snap.docs.map(d=>[d.id,d.data()]));for(const record of recs){const recordId='gestion_'+record.fecha,old=existing.get(recordId);const fields=['versionGestion','total','flujos','postpuestasPorFlujo','franjas','cierresValidos','ultimas3','primerInicio','ultimoCierre'];if(!old){stats.newCount++;changes.push({recordId,record});}else if(fields.some(f=>!gEqual(old[f],record[f]))){stats.updatedCount++;changes.push({recordId,record});}else stats.unchangedCount++;}}
   if(analysisVersion!==gestionAnalysisVersion)return;
-  gestionPlan={changes,stats,fileName:file.name};$('gestionImportStats').innerHTML=`<div>Días nuevos<strong>${stats.newCount}</strong></div><div>Días actualizados<strong>${stats.updatedCount}</strong></div><div>Sin cambios<strong>${stats.unchangedCount}</strong></div>`;$('gestionImportSummary').textContent=`${fmt(valid)} tareas válidas del equipo, ${aggregated.size} jornadas por catalogador, ${skipped} filas de otros colaboradores y ${invalid} filas inválidas. No se modifican Holds ni Productividad. ${changes.length?'Revisá y confirmá la importación.':'Todos los registros ya coinciden con Firebase.'}`;$('gestionImportPanel').classList.remove('hidden');$('confirmGestionImport').disabled=!changes.length;$('gestionFileStatus').className='status good';$('gestionFileStatus').textContent='✓ CSV analizado con cálculo V16 (primer inicio y último cierre por día). Aún no se guardó nada. '+clockLabel;
+  gestionPlan={changes,stats,fileName:file.name,historicalUpdates};$('gestionImportStats').innerHTML=`<div>Días nuevos<strong>${stats.newCount}</strong></div><div>Días actualizados<strong>${stats.updatedCount}</strong></div><div>Sin cambios<strong>${stats.unchangedCount}</strong></div>`;$('gestionImportSummary').textContent=`${fmt(valid)} tareas válidas de ${byId.size} catalogadores, ${aggregated.size} jornadas, ${skipped} filas fuera del alcance y ${invalid} filas inválidas. No se modifican Holds ni Productividad. ${changes.length?'Revisá y confirmá la importación.':'Todos los registros ya coinciden con Firebase.'}`;$('gestionImportPanel').classList.remove('hidden');$('confirmGestionImport').disabled=!changes.length&&!historicalUpdates.size;$('gestionFileStatus').className='status good';$('gestionFileStatus').textContent='✓ CSV analizado con cálculo V16 (primer inicio y último cierre por día). Aún no se guardó nada. '+clockLabel;
  }catch(e){if(analysisVersion!==gestionAnalysisVersion)return;console.error(e);$('gestionFileStatus').className='status bad';$('gestionFileStatus').textContent='Error al analizar Gestión: '+e.message;}
 });
 $('gestionClock').addEventListener('change',()=>{if(!gestionBusy&&$('gestionFile').files.length)$('gestionFile').dispatchEvent(new Event('change'));});
 bindBulkHandler('confirmGestionImport','click',async()=>{
  if(!canImportBases()||gestionBusy||!gestionPlan||!auth.currentUser)return;const plan=gestionPlan;if(!bulkSaving&&!confirm(`¿Guardar ${plan.stats.newCount} jornadas nuevas y actualizar ${plan.stats.updatedCount} jornadas de Gestión?`))return;
  gestionBusy=true;$('confirmGestionImport').disabled=true;$('gestionFile').disabled=true;const status=$('gestionImportStatus');status.className='status';
- try{const noticeScope=await notificationScope(plan.changes);for(let i=0;i<plan.changes.length;i+=250){const batch=writeBatch(db);for(const {recordId,record} of plan.changes.slice(i,i+250))batch.set(doc(db,'kpis',record.id,'registros',recordId),{...record,operacionAviso:noticeScope.operacionAviso,actualizadoEn:serverTimestamp()});await batch.commit();status.textContent=`Guardando Gestión… ${Math.min(i+250,plan.changes.length)} de ${plan.changes.length}`;}
+ try{const noticeScope=await notificationScope(plan.changes);
+ if(plan.historicalUpdates.size){
+   for(const [id,data] of plan.historicalUpdates){
+   const ref=doc(db,'kpis',id);
+   await runTransaction(db,async tx=>{
+    const current=await tx.get(ref);
+    tx.set(ref,current.exists()?{historicoFinalizadas:true}:data,{merge:true});
+   });
+  }
+ }
+ for(let i=0;i<plan.changes.length;i+=250){const batch=writeBatch(db);for(const {recordId,record} of plan.changes.slice(i,i+250))batch.set(doc(db,'kpis',record.id,'registros',recordId),{...record,operacionAviso:noticeScope.operacionAviso,actualizadoEn:serverTimestamp()});await batch.commit();status.textContent=`Guardando Gestión… ${Math.min(i+250,plan.changes.length)} de ${plan.changes.length}`;}
  const log=writeBatch(db);log.set(doc(collection(db,'importaciones')),{archivo:plan.fileName,tipo:'gestion',...noticeScope,equipo:isPM?'Todos los equipos':selectedTeam,usuario:auth.currentUser.uid,nuevos:plan.stats.newCount,corregidos:plan.stats.updatedCount,fecha:serverTimestamp(),estado:'completado'});await log.commit();status.className='status good';status.textContent='✓ Gestión guardada correctamente en Firebase.';gestionPlan=null;showPublicationShortcut(status);
  }catch(e){console.error(e);status.className='status bad';status.textContent='Error al guardar Gestión: '+e.message+'. Volvé a cargar el CSV para comparar y reintentar sin duplicados.';}finally{gestionBusy=false;$('gestionFile').disabled=false;}
 });
@@ -3594,7 +3615,7 @@ bulkUpload=setupBulkUpload({$,allowed:()=>canImportBases()&&!resetBasesBusy,
   }
   if(type==='auditorias'){await auditFeatures.saveBatch(prepared.request);return;}
   const spec={productividad:['confirmImport','importStatus'],holds:['confirmHoldsImport','holdsImportStatus'],finalizadas:['confirmGestionImport','gestionImportStatus'],calidad:['confirmCalidadImport','calidadImportStatus']};
-  if(type!=='calidad'&&!prepared.plan.changes.length)return;
+  if(type!=='calidad'&&!prepared.plan.changes.length&&!prepared.plan.historicalUpdates?.size)return;
   if(type==='productividad')importPlan=prepared.plan;else if(type==='holds')holdsImportPlan=prepared.plan;else if(type==='finalizadas')gestionPlan=prepared.plan;else calidadPlan=prepared.plan;
   const [button,status]=spec[type];$(status).className='status';$(status).textContent='';bulkSaving=true;
   try{await bulkHandlers.get(button)();if(!$(status).classList.contains('good'))throw Error($(status).textContent||'No se completó la carga.');}finally{bulkSaving=false;}
