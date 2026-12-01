@@ -1361,7 +1361,7 @@ const firebaseConfig={apiKey:'AIzaSyB7edb0wGmf86KVrca5zkBTju7wg_zVDFk',authDomai
 const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app);
 import {setupAudits} from './auditorias-ui.mjs?v=mes-referencia';
 import {createSparkAudits} from './auditorias-spark.mjs?v=plazo';
-import {pmFlowLabels,pmOperationalFlow,initiativeFlow,pmTaskDistribution} from './pm-analytics.mjs?v=pm-ronda-3';
+import {pmFlowLabels,pmOperationalFlow,initiativeFlow,pmTaskDistribution,finalizadasOverview} from './pm-analytics.mjs?v=resumen-finalizadas';
 
 const sparkAuditCall=createSparkAudits({db,doc,getDocs,collection,query,where,documentId,runTransaction,serverTimestamp,
  currentUid:()=>auth.currentUser?.uid,currentMeli:()=>profileData?.idMeli,currentRole:()=>profileData?.rol});
@@ -2123,8 +2123,8 @@ function arrangePmReview(){
  document.querySelector('.pm-flow-heading p').textContent='Tareas finalizadas · período seleccionado';
  document.querySelector('#pmFlowTotal').parentElement.firstChild.textContent='Total de tareas ';
  $('pmDone').closest('article').querySelector('small').textContent='Tareas de Productividad';
- $('pmAll').closest('article').querySelector('span').textContent='Productividad + holds';
- $('pmDone').closest('article').title='Base de Productividad: tareas de las jornadas computables.';
+ $('pmAll').closest('article').querySelector('span').textContent='Todas las filas de Finalizadas';
+ $('pmDone').closest('article').title='Filas de Finalizadas con Fue Postpuesta = false.';
  $('gTotalTasks').closest('article').title='Base de Finalizadas: cierres por fecha de finalización.';
  $('gCcc').closest('.gestion-card').querySelector('span').textContent='Flujo Mixto';
  $('gSoporte').closest('.gestion-card').querySelector('span').textContent='Soporte';
@@ -2230,7 +2230,7 @@ bindBulkHandler('publishKpis','click',async()=>{
    const newerHolds=new Set(snap.docs.filter(d=>d.data().tipo==='hold'&&d.data().versionHold===2).map(d=>String(d.data().idCDM)));
    for(const item of snap.docs){const r=item.data();if(!r.fecha)continue;
     if(['tareas','creaciones','correcciones'].includes(r.tipo)&&Number.isFinite(Number(r.cantidad)))tareas.push({id,fecha:r.fecha,tipo:r.tipo,cantidad:Number(r.cantidad),colaborador:String(r.colaborador||name),...(r.rolOrigen?{rolOrigen:r.rolOrigen,flujoOperativo:operationalFlow(r.rolOrigen)}:{})});
-    else if(r.tipo==='gestion')gestion.push({id,fecha:r.fecha,colaborador:name,tipo:'gestion',versionGestion:r.versionGestion,total:Number(r.total)||0,flujos:r.flujos||{},franjas:r.franjas||[],cierresValidos:Number(r.cierresValidos)||0,ultimas3:Number(r.ultimas3)||0,primerInicio:r.primerInicio??null,ultimoCierre:r.ultimoCierre??null});
+    else if(r.tipo==='gestion')gestion.push({id,fecha:r.fecha,colaborador:name,tipo:'gestion',versionGestion:r.versionGestion,total:Number(r.total)||0,flujos:r.flujos||{},...(r.postpuestasPorFlujo?{postpuestasPorFlujo:r.postpuestasPorFlujo}:{}),franjas:r.franjas||[],cierresValidos:Number(r.cierresValidos)||0,ultimas3:Number(r.ultimas3)||0,primerInicio:r.primerInicio??null,ultimoCierre:r.ultimoCierre??null});
     else if(r.tipo==='hold'){if(r.versionHold!==2&&newerHolds.has(String(r.idCDM)))continue;const qty=r.versionHold===2?(Number(r.cantidad)||0):1;holdsByDay.set(r.fecha,(holdsByDay.get(r.fecha)||0)+qty);for(const action of r.accionesCorrectas||[])holdsErrores.push({...action,fecha:r.fecha,idCDM:r.idCDM,id,colaborador:name});for(const reason of r.motivosHold||[])holdReasons.push({...reason,fecha:r.fecha,idCDM:r.idCDM,id,colaborador:name});}
    }
    const holds=[...holdsByDay].map(([fecha,cantidad])=>({id,fecha,cantidad,colaborador:name}));
@@ -2495,24 +2495,27 @@ let gestionAnalysisVersion=0;
 bindBulkHandler('gestionFile','change',async event=>{
  if(!canImportBases()||gestionBusy)return;
  const analysisVersion=++gestionAnalysisVersion;const file=event.target.files?.[0];if(!file)return;gestionPlan=null;$('gestionImportPanel').classList.add('hidden');$('confirmGestionImport').disabled=true;$('gestionFileStatus').className='status';$('gestionFileStatus').textContent='Analizando CSV de Gestión…';
- try{if(!/\.csv$/i.test(file.name))throw Error('Seleccioná un CSV.');const matrix=parseGestionCSV(await file.text());const head=matrix[0]||[],col=name=>head.findIndex(h=>normalize(h)===normalize(name));const idx={id:col('Colaborador'),date:col('Fecha fin'),startDate:col('Fecha inicio'),flow:col('Iniciativa'),start:col('Asignación'),end:col('Finalización')};if(Object.values(idx).some(v=>v<0))throw Error('Faltan columnas: Colaborador, Fecha inicio, Fecha fin, Iniciativa, Asignación o Finalización.');
+ try{if(!/\.csv$/i.test(file.name))throw Error('Seleccioná un CSV.');const matrix=parseGestionCSV(await file.text());const head=matrix[0]||[],col=name=>head.findIndex(h=>normalize(h)===normalize(name));const idx={id:col('Colaborador'),date:col('Fecha fin'),startDate:col('Fecha inicio'),flow:col('Iniciativa'),postponed:col('Fue Postpuesta'),start:col('Asignación'),end:col('Finalización')};if(Object.values(idx).some(v=>v<0))throw Error('Faltan columnas de Finalizadas: Colaborador, Fecha inicio, Fecha fin, Iniciativa, Fue Postpuesta, Asignación o Finalización.');
   const mode=$('gestionClock').value;
   const operationalClock=mode==='operativo'||(mode==='auto'&&gUsesOperationalClock(matrix.slice(1),[idx.start,idx.end]));
   const clockLabel=operationalClock?'Exportación operativa: las horas de 01 a 07 se leen como 13 a 19.':'Horas de 24 h o con AM/PM explícito.';
   const {people,teams}=await loadImportPeople();const aggregated=new Map();let skipped=0,invalid=0,valid=0;
-  const ensureDay=(id,fecha)=>{const key=id+'|'+fecha;let rec=aggregated.get(key);if(!rec){rec={id,fecha,tipo:'gestion',colaborador:people.get(id),equipo:teams.get(id),versionGestion:G_SCHEMA,total:0,flujos:{},franjas:[0,0,0,0,0,0],cierresValidos:0,ultimas3:0,primerInicio:null,ultimoCierre:null};aggregated.set(key,rec);}return rec;};
+  const ensureDay=(id,fecha)=>{const key=id+'|'+fecha;let rec=aggregated.get(key);if(!rec){rec={id,fecha,tipo:'gestion',colaborador:people.get(id),equipo:teams.get(id),versionGestion:G_SCHEMA,total:0,flujos:{},postpuestasPorFlujo:{},franjas:[0,0,0,0,0,0],cierresValidos:0,ultimas3:0,primerInicio:null,ultimoCierre:null};aggregated.set(key,rec);}return rec;};
   for(let i=1;i<matrix.length;i++){
    const r=matrix[i],id=String(r[idx.id]??'').trim();if(!people.has(id)){skipped++;continue;}
    const fechaFin=parseHoldDate(r[idx.date]),fechaInicio=parseHoldDate(r[idx.startDate]),flow=String(r[idx.flow]??'').trim();
    if(!fechaFin||!flow){invalid++;continue;}
+   const postponed=normalize(r[idx.postponed]);
+   if(!['true','false','si','no','1','0'].includes(postponed))throw Error('Fue Postpuesta inválido en la fila '+(i+1)+'.');
    // El flujo y el cierre corresponden al día de finalización.
    const cierre=ensureDay(id,fechaFin);cierre.total++;cierre.flujos[flow]=(cierre.flujos[flow]||0)+1;valid++;
+   if(['true','si','1'].includes(postponed))cierre.postpuestasPorFlujo[flow]=(cierre.postpuestasPorFlujo[flow]||0)+1;
    const fin=gMinutes(r[idx.end],operationalClock);if(fin!==null){cierre.ultimoCierre=cierre.ultimoCierre===null?fin:Math.max(cierre.ultimoCierre,fin);cierre.franjas[gBin(fin)]++;cierre.cierresValidos++;if(fin>=900&&fin<=1080)cierre.ultimas3++;}
    // El primer inicio corresponde al día de inicio, aunque la tarea termine otro día.
    const inicio=gMinutes(r[idx.start],operationalClock);if(fechaInicio&&inicio!==null){const apertura=ensureDay(id,fechaInicio);apertura.primerInicio=apertura.primerInicio===null?inicio:Math.min(apertura.primerInicio,inicio);}
   }
   if(!aggregated.size)throw Error('No se encontraron tareas del equipo en el archivo.');const byId=new Map();for(const r of aggregated.values()){if(!byId.has(r.id))byId.set(r.id,[]);byId.get(r.id).push(r);}
-  const changes=[],stats={newCount:0,updatedCount:0,unchangedCount:0};for(const [id,recs] of byId){const snap=await getDocs(collection(db,'kpis',id,'registros'));const existing=new Map(snap.docs.map(d=>[d.id,d.data()]));for(const record of recs){const recordId='gestion_'+record.fecha,old=existing.get(recordId);const fields=['versionGestion','total','flujos','franjas','cierresValidos','ultimas3','primerInicio','ultimoCierre'];if(!old){stats.newCount++;changes.push({recordId,record});}else if(fields.some(f=>!gEqual(old[f],record[f]))){stats.updatedCount++;changes.push({recordId,record});}else stats.unchangedCount++;}}
+  const changes=[],stats={newCount:0,updatedCount:0,unchangedCount:0};for(const [id,recs] of byId){const snap=await getDocs(collection(db,'kpis',id,'registros'));const existing=new Map(snap.docs.map(d=>[d.id,d.data()]));for(const record of recs){const recordId='gestion_'+record.fecha,old=existing.get(recordId);const fields=['versionGestion','total','flujos','postpuestasPorFlujo','franjas','cierresValidos','ultimas3','primerInicio','ultimoCierre'];if(!old){stats.newCount++;changes.push({recordId,record});}else if(fields.some(f=>!gEqual(old[f],record[f]))){stats.updatedCount++;changes.push({recordId,record});}else stats.unchangedCount++;}}
   if(analysisVersion!==gestionAnalysisVersion)return;
   gestionPlan={changes,stats,fileName:file.name};$('gestionImportStats').innerHTML=`<div>Días nuevos<strong>${stats.newCount}</strong></div><div>Días actualizados<strong>${stats.updatedCount}</strong></div><div>Sin cambios<strong>${stats.unchangedCount}</strong></div>`;$('gestionImportSummary').textContent=`${fmt(valid)} tareas válidas del equipo, ${aggregated.size} jornadas por catalogador, ${skipped} filas de otros colaboradores y ${invalid} filas inválidas. No se modifican Holds ni Productividad. ${changes.length?'Revisá y confirmá la importación.':'Todos los registros ya coinciden con Firebase.'}`;$('gestionImportPanel').classList.remove('hidden');$('confirmGestionImport').disabled=!changes.length;$('gestionFileStatus').className='status good';$('gestionFileStatus').textContent='✓ CSV analizado con cálculo V16 (primer inicio y último cierre por día). Aún no se guardó nada. '+clockLabel;
  }catch(e){if(analysisVersion!==gestionAnalysisVersion)return;console.error(e);$('gestionFileStatus').className='status bad';$('gestionFileStatus').textContent='Error al analizar Gestión: '+e.message;}
@@ -3384,21 +3387,29 @@ function renderPmOverview(){
  if(!isAdmin)return;
  const who=$('personFilter').value,excluded=excludedFlowDays();
  const rows=kpiCache.filter(r=>isVisiblePeriod(r.fecha)&&(!who||r.id===who)&&includedRecord(r)&&weeklyMatches(r.fecha)&&r.tipo==='tareas'&&!excluded.has(r.id+'|'+r.fecha));
- const done=rows.reduce((n,r)=>n+(Number(r.cantidad)||0),0);
+ let done=rows.reduce((n,r)=>n+(Number(r.cantidad)||0),0);
  const posts=holdsCache.filter(r=>isVisiblePeriod(r.fecha)&&(!who||r.id===who)&&includedRecord(r)&&weeklyMatches(r.fecha));
- const postponed=posts.reduce((n,r)=>n+(Number(r.cantidad)||0),0);
- const mixed=rows.filter(row=>row.flujoOperativo==='mixto');
- const average=productivityTotals(mixed).average,minimum=productivityGoals.mixto;
- $('pmAvg').textContent=average===null?'—':fmt(average);$('pmDone').textContent=isPmPanel()&&!rows.length?'Sin datos':fmt(done);$('pmPost').textContent=isPmPanel()&&!posts.length?'Sin datos':fmt(postponed);$('pmAll').textContent=isPmPanel()&&!rows.length&&!posts.length?'Sin datos':fmt(done+postponed);$('pmDaysNote').textContent=fmt(mixed.length)+(mixed.length===1?' jornada computable':' jornadas computables');
+ let postponed=posts.reduce((n,r)=>n+(Number(r.cantidad)||0),0);
+ let mixed=rows.filter(row=>row.flujoOperativo==='mixto');
+ let average=productivityTotals(mixed).average,minimum=productivityGoals.mixto;
+ const sourceRows=isPmPanel()?gestionCache.filter(r=>isVisiblePeriod(r.fecha)&&weeklyMatches(r.fecha)&&(!who||r.id===who)&&includedRecord(r)):null;
+ const overview=sourceRows?finalizadasOverview(sourceRows,isoWeek,row=>isKpiDay(row,excluded)):null;
+ if(overview){
+  done=overview.done;postponed=overview.postponed;mixed=overview.mixed;
+  average=productivityTotals(mixed).average;
+ }
+ $('pmAvg').textContent=average===null?'—':fmt(average);$('pmDone').textContent=overview&&!overview.complete?'Sin datos':fmt(done);$('pmPost').textContent=overview&&!overview.complete?'Sin datos':fmt(postponed);$('pmAll').textContent=overview?(sourceRows.length?fmt(overview.total):'Sin datos'):fmt(done+postponed);$('pmDaysNote').textContent=fmt(mixed.length)+(mixed.length===1?' jornada computable':' jornadas computables');
 
  const flowTotal=gestionCache.filter(r=>weeklyMatches(r.fecha)&&(!who||r.id===who)&&includedRecord(r)).reduce((sum,r)=>sum+(Number(r.total)||0),0);
  $('pmFlowTotal').textContent=isPmPanel()?fmt(Object.values(pmTaskDistribution(gestionCache.filter(r=>weeklyMatches(r.fecha)&&(!who||r.id===who)&&includedRecord(r)))).reduce((a,b)=>a+b,0)):fmt(flowTotal);
  const goal=$('pmGoalStatus');
  goal.dataset.state=average===null||minimum==null?'empty':average>=minimum?'met':'below';
  goal.textContent=minimumText(average,minimum);
- $('pmPostNote').textContent=done+postponed?fmt(postponed/(done+postponed)*100)+'% del volumen gestionado':'Sin volumen en el período';
- $('pmDoneNote').textContent=isPmPanel()?'Base de Productividad · jornadas computables':done+postponed?fmt(done/(done+postponed)*100)+'% del volumen gestionado':'Sin volumen en el período';
- $('pmTrendNote').textContent=$('headerDelta').textContent+' · '+$('headerCompare').textContent;
+ $('pmPostNote').textContent=overview&&!overview.complete?'Reimportá Finalizadas para completar el dato':done+postponed?fmt(postponed/(done+postponed)*100)+'% del volumen gestionado':'Sin volumen en el período';
+ $('pmDoneNote').textContent=overview?(overview.complete?'Finalizadas · sin postergación':'Reimportá Finalizadas para completar el dato'):done+postponed?fmt(done/(done+postponed)*100)+'% del volumen gestionado':'Sin volumen en el período';
+ $('pmTrendNote').textContent=overview?(overview.weekly.length<2?'Sin comparación · Se necesitan 2 semanas':
+  overview.weekly.map(([week,value])=>week+': '+fmt(value)+' tareas/jornada').join(' · ')):
+  $('headerDelta').textContent+' · '+$('headerCompare').textContent;
  $('pmScope').textContent=dashboardScope();
  $('employeePeriodNote').textContent='Indicadores · '+$('pmPeriodToggle').textContent.replace('⌄','').trim();
  const chart=$('pmPostChart');chart.replaceChildren();

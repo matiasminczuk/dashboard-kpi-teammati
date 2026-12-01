@@ -40,3 +40,30 @@ export function pmPeopleDistribution(rows) {
   for (const row of people.values()) groups[pmOperationalFlow(row.flujoOperativo || row.rolOrigen)]++;
   return groups;
 }
+
+export function finalizadasOverview(rows, weekOf, isComputable) {
+  const total = rows.reduce((sum, row) => sum + (Number(row.total) || 0), 0);
+  const complete = rows.length > 0 && rows.every(row => row.postpuestasPorFlujo != null || !row.total);
+  let postponed = 0;
+  const mixed = [], weeks = new Map();
+  if (complete) {
+    for (const row of rows) {
+      let mixedTasks = 0;
+      for (const [initiative, count] of Object.entries(row.flujos || {})) {
+        const posts = Number(row.postpuestasPorFlujo?.[initiative]) || 0;
+        postponed += posts;
+        if (initiativeFlow(initiative) === 'mixto') mixedTasks += Number(count) - posts;
+      }
+      if (mixedTasks <= 0 || !isComputable(row)) continue;
+      mixed.push({...row, cantidad: mixedTasks});
+      const key = weekOf(row.fecha).key;
+      const week = weeks.get(key) || {tasks: 0, days: 0};
+      week.tasks += mixedTasks;
+      week.days++;
+      weeks.set(key, week);
+    }
+  }
+  const weekly = [...weeks].sort(([a], [b]) => a.localeCompare(b)).slice(-2)
+    .map(([key, week]) => [key, week.tasks / week.days]);
+  return {total, complete, done: complete ? total - postponed : 0, postponed, mixed, weekly};
+}
