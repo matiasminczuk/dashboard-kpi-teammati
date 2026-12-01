@@ -1361,7 +1361,7 @@ const firebaseConfig={apiKey:'AIzaSyB7edb0wGmf86KVrca5zkBTju7wg_zVDFk',authDomai
 const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app);
 import {setupAudits} from './auditorias-ui.mjs?v=mes-referencia';
 import {createSparkAudits} from './auditorias-spark.mjs?v=plazo';
-import {pmFlowLabels,pmOperationalFlow,initiativeFlow,pmTaskDistribution,finalizadasOverview} from './pm-analytics.mjs?v=resumen-finalizadas-2';
+import {pmFlowLabels,initiativeFlow,pmTaskDistribution,finalizadasOverview,finalizadasProductivity} from './pm-analytics.mjs?v=graficos-finalizadas';
 
 const sparkAuditCall=createSparkAudits({db,doc,getDocs,collection,query,where,documentId,runTransaction,serverTimestamp,
  currentUid:()=>auth.currentUser?.uid,currentMeli:()=>profileData?.idMeli,currentRole:()=>profileData?.rol});
@@ -2170,10 +2170,14 @@ function applyTeamView(){
  const personalId=String(profileData?.idMeli||'').trim();
  const personalRows=rows=>isAdmin?rows:rows.filter(row=>row.id===undefined||String(row.id)===personalId).map(row=>({...row,id:personalId}));
  kpiCache=items.flatMap(item=>publishedProductivity(isAdmin?item:{...item,tareas:personalRows(item.tareas||[]),gestion:personalRows(item.gestion||[])},gCategory));
- if(isPmPanel())kpiCache=kpiCache.map(row=>({...row,flujoOperativo:pmOperationalFlow(row.flujoOperativo||row.rolOrigen)}));
+
 
  holdsCache=personalRows(items.flatMap(x=>x.holds||[]));
  gestionCache=isPmPanel()?personalRows(items.flatMap(x=>(x.gestion||[]).map(row=>({...row,id:String(x.idMeli),equipo:x.equipo})))):personalRows(items.flatMap(x=>x.gestion||[]));
+ if(isPmPanel()){
+  const imported=kpiCache.filter(row=>row.tipo!=='tareas');
+  kpiCache=[...imported,...finalizadasProductivity(gestionCache)];
+ }
  kpiLoaded=true;if(isAdmin)loadExcludedPeople();
  const sel=$('personFilter');sel.replaceChildren();const all=document.createElement('option');all.value='';all.textContent=isAdmin?'Todos los catalogadores':'Mi productividad';sel.appendChild(all);
  if(isAdmin){const names=new Map();for(const r of kpiCache)names.set(r.id,r.colaborador);for(const [id,name] of [...names].sort((a,b)=>a[1].localeCompare(b[1],'es'))){const opt=document.createElement('option');opt.value=id;opt.textContent=name;sel.appendChild(opt);}appendQualityPeople();sel.value=[...sel.options].some(option=>option.value===old)?old:'';}
@@ -3413,7 +3417,10 @@ function renderPmOverview(){
  $('pmScope').textContent=dashboardScope();
  $('employeePeriodNote').textContent='Indicadores · '+$('pmPeriodToggle').textContent.replace('⌄','').trim();
  const chart=$('pmPostChart');chart.replaceChildren();
- const weeks=new Map();for(const r of posts){const k=isoWeek(r.fecha).key;weeks.set(k,(weeks.get(k)||0)+(Number(r.cantidad)||0));}
+ const heading=chart.parentElement.querySelector('.pm-chart-heading');
+ heading.querySelector('h2').lastChild.textContent=overview?'Evolución de tareas postergadas':'Evolución de holds';
+ heading.querySelector('small').textContent=overview?'Finalizadas · semana de finalización':'Eventos registrados por semana';
+ const weeks=new Map();for(const r of overview?overview.posts:posts){const k=isoWeek(r.fecha).key;weeks.set(k,(weeks.get(k)||0)+(Number(r.cantidad)||0));}
  if(!weeks.size){chart.textContent='Sin datos disponibles para el período';return;}
  const entries=[...weeks].sort((a,b)=>a[0].localeCompare(b[0])).slice(-8),max=Math.max(1,...entries.map(x=>x[1]));
  for(const [week,count] of entries){const bar=document.createElement('div');bar.className='pm-post-bar';bar.innerHTML='<strong></strong><div class="pm-post-column"></div><small></small>';bar.querySelector('strong').textContent=fmt(count);bar.querySelector('.pm-post-column').style.height=(12+count/max*155)+'px';bar.querySelector('small').textContent=week;chart.appendChild(bar);}
