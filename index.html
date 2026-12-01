@@ -1361,7 +1361,7 @@ const firebaseConfig={apiKey:'AIzaSyB7edb0wGmf86KVrca5zkBTju7wg_zVDFk',authDomai
 const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app);
 import {setupAudits} from './auditorias-ui.mjs?v=mes-referencia';
 import {createSparkAudits} from './auditorias-spark.mjs?v=plazo';
-import {pmFlowLabels,initiativeFlow,pmTaskDistribution,finalizadasOverview,finalizadasProductivity} from './pm-analytics.mjs?v=graficos-finalizadas';
+import {pmFlowLabels,initiativeFlow,pmTaskDistribution,finalizadasOverview,finalizadasProductivity} from './pm-analytics.mjs?v=soporte-sin-mixto';
 
 const sparkAuditCall=createSparkAudits({db,doc,getDocs,collection,query,where,documentId,runTransaction,serverTimestamp,
  currentUid:()=>auth.currentUser?.uid,currentMeli:()=>profileData?.idMeli,currentRole:()=>profileData?.rol});

@@ -18,15 +18,17 @@ test('PM agrupa variantes históricas en tres flujos sin perder colaboradores',(
 });
 
 test('PM clasifica iniciativas en origen y conserva el volumen de finalizadas',()=>{
-  assert.equal(initiativeFlow('Sugerencia de corrección'),'mixto');
+  for(const label of ['Sugerencia de corrección','Sugerencias de Corrección.','Sugerencia de Creación','Sugerencias de Creación']){
+    assert.equal(initiativeFlow(label),'soporte');
+  }
   assert.equal(initiativeFlow('Demanda'),'mixto');
   assert.equal(initiativeFlow('Iniciativa histórica'),'mixto');
   assert.equal(initiativeFlow('Denuncias_BPP'),'soporte');
   assert.deepEqual(pmTaskDistribution([{flujos:{CCC:5,'Sugerencia de corrección':3,Denuncias_BPP:2,Known_Value:4}}]),
-    {mixto:8,soporte:2,kv:4});
+    {mixto:5,soporte:5,kv:4});
 });
 
-test('la distribución usa tareas y calcula 40 % de Mixto sobre mil tareas',()=>{
+test('la distribución usa tareas y calcula 25 % de Mixto sobre mil tareas',()=>{
   const rows=[
     {id:'a',total:400,flujos:{CCC:250,'Sugerencia de corrección':150}},
     {id:'a',total:350,flujos:{Denuncias_BPP:350}},
@@ -35,6 +37,6 @@ test('la distribución usa tareas y calcula 40 % de Mixto sobre mil tareas',()=>
   const groups=pmTaskDistribution(rows);
   const total=Object.values(groups).reduce((sum,count)=>sum+count,0);
   assert.equal(total,1000);
-  assert.deepEqual(groups,{mixto:400,soporte:350,kv:250});
-  assert.equal(groups.mixto/total*100,40);
+  assert.deepEqual(groups,{mixto:250,soporte:500,kv:250});
+  assert.equal(groups.mixto/total*100,25);
 });

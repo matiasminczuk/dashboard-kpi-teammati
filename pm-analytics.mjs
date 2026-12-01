@@ -9,11 +9,11 @@ export function pmOperationalFlow(value) {
 }
 
 export function initiativeFlow(value) {
-  const name = normalizeLabel(value);
+  const name = normalizeLabel(value).replace(/[.]+$/,'');
   if (pmOperationalFlow(name)==='kv') return 'kv';
+  if (/^sugerencias? de (correccion|creacion)$/.test(name)) return 'soporte';
   if (['soporte','support','denuncias bpp','unificacion de familias','separacion de familias',
-    'merge de productos','denuncia bpp uso indebido de marca','analisis y correccion de knowns values',
-    'sugerencias de correccion','sugerencias de creacion'].includes(name)) return 'soporte';
+    'merge de productos','denuncia bpp uso indebido de marca','analisis y correccion de knowns values'].includes(name)) return 'soporte';
   return 'mixto';
 }
 
