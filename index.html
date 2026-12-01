@@ -1291,7 +1291,7 @@ body.employee-mode :is(#qualityOverviewCards,#qualityFlowCards) .quality-goal{gr
 <section id="pmFlowsIntro" data-admin-hide="true"><div class="pm-overview-heading"><p class="pm-eyebrow">OPERACIÓN Y DISTRIBUCIÓN</p><h1>Flujos / Tiempos</h1><p id="pmFlowsScope">Indicadores del período seleccionado</p></div><div id="pmFlowsFilters"></div><section id="flowProductivityGoals" class="quality-overview" aria-labelledby="flowProductivityTitle"><div class="quality-overview-head"><div><h2 id="flowProductivityTitle">Productividad por grupo</h2><p>Promedio por jornada con actividad registrada en cada grupo, según los filtros seleccionados.</p></div></div><div class="quality-flow-grid productivity-goal-grid" id="flowProductivityCards"></div></section><div class="pm-operation-metrics"><article><span>Tareas finalizadas</span><strong id="gTotalTasks">—</strong><small>Base de finalizadas · según filtros</small></article><article><span>Catalogadores con registros</span><strong id="gPeopleTotal">—</strong><small id="gDayCoverage">Jornadas de gestión</small></article><article><span>Cierres con horario válido</span><strong id="gTimeCoverage">—</strong><small id="gTimeCoverageNote">Cobertura de la base</small></article></div></section>
 <section class="panel" id="gestionPanel"><h2>Distribución de flujos</h2><p class="muted">Participación de cada grupo en las tareas finalizadas del período y los catalogadores seleccionados.</p><div id="gFlowComposition" aria-label="Distribución de tareas por grupo"></div><div class="gestion-cards"><div class="gestion-card"><span>Flujo Mixto</span><strong id="gCcc">—</strong><small id="gCccCount">—</small></div><div class="gestion-card orange"><span>DEMANDA</span><strong id="gDemanda">—</strong><small id="gDemandaCount">—</small></div><div class="gestion-card"><span>SOPORTE</span><strong id="gSoporte">—</strong><small id="gSoporteCount">—</small></div><div class="gestion-card"><span>KNOWN VALUE</span><strong id="gKnown">—</strong><small id="gKnownCount">—</small></div><div class="gestion-card purple"><span>OTROS</span><strong id="gOtros">—</strong><small id="gOtrosCount">—</small></div></div><p id="gestionStatus" class="muted">Consultando gestión…</p><h3>Detalle de iniciativas</h3><div class="table-wrap"><table><thead><tr><th>Iniciativa</th><th>Grupo</th><th>Tareas</th><th>% del total</th></tr></thead><tbody id="gFlowRows"></tbody></table></div><details class="pm-methodology"><summary>Cómo se agrupan las iniciativas</summary><p>Flujo Mixto agrupa CCC (incluido MAO), SDC, SCP, FO, «Sugerencia de corrección», «Sugerencia de creación», FLUJO ORGANICO, ENHANCED_CONTENT y «Corregir grupo de sugerencias de creación». Soporte reúne las iniciativas de denuncias, familias, merge y correcciones definidas en la clasificación. El resto se muestra en Otros. La tabla indica el grupo de cada iniciativa.</p></details></section>
 <section class="panel" id="tiemposPanel"><h2>Horarios observados</h2><p class="muted">Inicio de la primera tarea y finalización de la última tarea de cada catalogador por día. Las tarjetas muestran el promedio diario del período. Fuera de franja incluye cierres antes de las 09:00 o después de las 18:00.</p><p id="employeeTimeCoverage" class="employee-only"></p><div class="gestion-cards four"><div class="gestion-card"><span>INICIO OBSERVADO</span><strong id="gStart">—</strong><small>Promedio del inicio de la primera tarea diaria</small></div><div class="gestion-card"><span>FIN OBSERVADO</span><strong id="gEnd">—</strong><small>Promedio del fin de la última tarea diaria</small></div><div class="gestion-card orange"><span>CIERRES DE 15 A 18 H</span><strong id="gLast3">—</strong><small>Cierres entre 15:00 y 18:00</small></div><div class="gestion-card purple"><span>FRANJA CON MÁS CIERRES</span><strong id="gPeak">—</strong><small id="gPeakPct">De los cierres con horario</small></div></div><div class="gestion-two"><div><h3>Distribución de cierres</h3><div id="gHourBars"></div></div><div><h3>Patrón observado</h3><p id="gPattern" class="muted">Cargá la base de Gestión para ver los resultados.</p><p class="gestion-note">La distribución usa franjas 09–11, 11–13, 13–15, 15–17, 17–18 y «Fuera de franja». El porcentaje siempre se calcula sobre cierres con hora válida.</p></div></div></section>
-<section class="panel" id="teamPeoplePanel"><h2>Resumen por catalogador</h2><div class="table-wrap"><table><thead><tr><th>Catalogador</th><th>ID MELI</th><th>Jornadas</th><th>Tareas</th><th>Promedio diario</th><th>Creaciones</th><th>Correcciones</th><th>Holds</th></tr></thead><tbody id="peopleRows"><tr><td colspan="8">Cargando…</td></tr></tbody></table></div></section>
+<section class="panel" id="teamPeoplePanel"><h2>Resumen por catalogador</h2><p id="peopleSourcesNote" class="muted" hidden></p><div class="table-wrap"><table><thead><tr><th>Catalogador</th><th>ID MELI</th><th>Jornadas</th><th>Tareas</th><th>Promedio diario</th><th>Creaciones</th><th>Correcciones</th><th id="peoplePostponedHeader" hidden title="Tareas de Finalizadas con Fue Postpuesta, por fecha de finalización">Postergadas</th><th title="Eventos por fecha de Último Hold">Holds</th></tr></thead><tbody id="peopleRows"><tr><td colspan="8">Cargando…</td></tr></tbody></table></div></section>
 <section class="panel" id="pendingPanel"><h2>Indicadores pendientes</h2><p class="muted">El objetivo diario y el porcentaje de cumplimiento requieren incorporar los criterios correspondientes del Excel. Todavía no están guardados en los registros importados; no se calculan valores ficticios.</p></section>
 </div>
 <section id="viewAuditorias" class="panel" aria-labelledby="auditTitle" hidden>
@@ -2035,27 +2035,48 @@ function renderKpis(){
   renderDevAnalytics();
   const people=new Map();
   function personFor(row){
-    if(!people.has(row.id))people.set(row.id,{name:row.colaborador||row.id,id:row.id,days:0,tasks:0,creations:0,corrections:null,holds:0});
+    if(!people.has(row.id))people.set(row.id,{name:row.colaborador||row.id,id:row.id,days:new Set(),tasks:0,creations:null,corrections:null,holds:null,postponed:null,missingPostponed:false});
     return people.get(row.id);
   }
   for(const row of filtered){
     const person=personFor(row);
-    if(row.tipo==='tareas'&&isKpiDay(row,excludedDays)){person.days++;person.tasks+=row.cantidad;}
-    if(row.tipo==='creaciones')person.creations+=row.cantidad;
+    if(row.tipo==='tareas'&&isKpiDay(row,excludedDays)){person.days.add(row.fecha);person.tasks+=row.cantidad;}
+    if(row.tipo==='creaciones')person.creations=(person.creations??0)+row.cantidad;
     if(row.tipo==='correcciones')person.corrections=(person.corrections??0)+row.cantidad;
   }
-  for(const row of holdsCache){
-    if(isVisiblePeriod(row.fecha)&&(!who||row.id===who)&&includedRecord(row)&&weeklyMatches(row.fecha)){
-      personFor(row).holds+=Number(row.cantidad)||0;
+  const rowInScope=row=>isVisiblePeriod(row.fecha)&&(!who||row.id===who)&&includedRecord(row)&&weeklyMatches(row.fecha);
+  const actualHolds=holdsCache.filter(rowInScope);
+  for(const row of actualHolds){
+    const person=personFor(row);
+    person.holds=(person.holds??0)+(Number(row.cantidad)||0);
+  }
+  const showPostponed=isPmPanel();
+  $('peoplePostponedHeader').hidden=!showPostponed;
+  if(showPostponed){
+    for(const row of gestionCache.filter(rowInScope)){
+      if(!row.total)continue;
+      const person=personFor(row);
+      if(row.postpuestasPorFlujo==null){person.missingPostponed=true;continue;}
+      person.postponed=(person.postponed??0)+Object.values(row.postpuestasPorFlujo)
+        .reduce((sum,count)=>sum+(Number(count)||0),0);
     }
   }
+  const notes=[];
+  if(showPostponed)notes.push('Postergadas usa Fue Postpuesta de Finalizadas. Holds cuenta eventos por Último Hold.');
+  if(!creations.length)notes.push('No hay registros de Creaciones publicados para el período.');
+  if(!actualHolds.length)notes.push('No hay eventos de Holds publicados para el período.');
+  const sourcesNote=$('peopleSourcesNote');
+  sourcesNote.hidden=!notes.length;
+  sourcesNote.textContent=notes.join(' ');
   const body=$('peopleRows');
   body.replaceChildren();
-  if(!people.size){const cell=body.insertRow().insertCell();cell.colSpan=8;cell.textContent='No hay registros para este período.';}
+  if(!people.size){const cell=body.insertRow().insertCell();cell.colSpan=showPostponed?9:8;cell.textContent='No hay registros para este período.';}
   for(const person of [...people.values()].sort((a,b)=>a.name.localeCompare(b.name,'es'))){
     const row=body.insertRow();
-    const values=[person.name,person.id,fmt(person.days),fmt(person.tasks),person.days?fmt(person.tasks/person.days):'—',
-      fmt(person.creations),person.corrections===null?'—':fmt(person.corrections),fmt(person.holds)];
+    const values=[person.name,person.id,fmt(person.days.size),fmt(person.tasks),person.days.size?fmt(person.tasks/person.days.size):'—',
+      person.creations===null?'—':fmt(person.creations),person.corrections===null?'—':fmt(person.corrections),
+      ...(showPostponed?[person.postponed===null?'—':fmt(person.postponed)+(person.missingPostponed?' (parcial)':'')]:[]),
+      person.holds===null?(actualHolds.length?'0':'—'):fmt(person.holds)];
     for(const value of values)row.insertCell().textContent=value;
   }
 }
